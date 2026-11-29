@@ -71,3 +71,9 @@ missing_panics_doc = "allow"
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
 doc_markdown = "allow"
+
+# PhiTeX main and dev both pass a boxed array to Iterator::chain, which stable
+# rejects. This is the same iteration spelled out. Drop the patch when upstream
+# fixes crates/codecs/src/deflate.rs:992.
+[patch."https://github.com/accl-kaust/PhiTeX"]
+phitex-codecs = { path = "vendor/phitex-codecs" }

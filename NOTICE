@@ -10,3 +10,10 @@ PhiTeX
 The full licence text of both projects is the AGPL-3.0-only text in LICENSE.
 Source for this build is available at https://github.com/faris0x/muT and from
 the package that distributed it.
+
+Vendored patch
+  vendor/phitex-codecs is PhiTeX's crates/codecs at the pinned revision,
+  with three Iterator::chain calls over a boxed array spelled out for
+  stable Rust. Licensed AGPL-3.0-only, like the rest of PhiTeX.
+  Drop the [patch] section in Cargo.toml when upstream fixes
+  crates/codecs/src/deflate.rs:992.
