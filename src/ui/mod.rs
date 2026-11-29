@@ -5,6 +5,7 @@
 
 pub mod editor;
 pub mod status;
+pub mod syntax;
 pub mod theme;
 
 use ratatui::layout::{Constraint, Layout};

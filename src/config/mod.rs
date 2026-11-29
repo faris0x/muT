@@ -14,7 +14,6 @@ use crate::commands::Keymap;
 
 const DEFAULT_CONFIG: &str = r#"[theme]
 name = "frost"
-syntax = "base16-ocean.dark"
 
 [editor]
 tab_width = 4
@@ -37,7 +36,6 @@ pub struct Config {
 #[serde(default)]
 pub struct ThemeConfig {
     pub name: String,
-    pub syntax: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,7 +49,6 @@ impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
             name: "frost".to_string(),
-            syntax: "base16-ocean.dark".to_string(),
         }
     }
 }

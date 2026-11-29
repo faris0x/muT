@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The editor body: gutter, wrapped text rows, selection and the cursor.
+//! The editor body: gutter, wrapped text rows, syntax colour, selection and
+//! the cursor.
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::App;
 use crate::doc::text;
+use crate::ui::syntax::SynSpan;
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -21,7 +23,6 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let mut line_text = String::new();
     let number_width = usize::from(gutter.saturating_sub(1));
     let selection = app.selection_range();
-    let tab_width = app.config.editor.tab_width;
 
     let first = app.scroll;
     let last = (app.scroll + rows).min(app.wrap.total_rows());
@@ -43,56 +44,13 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             theme.bg
         };
 
-        let normal = Style::default().fg(theme.fg).bg(background);
-        let selected = Style::default().fg(theme.fg).bg(theme.selection_bg);
-
-        let mut text_spans: Vec<Span> = Vec::new();
-        let mut column = 0;
-
-        if let Some((start, end)) = selection_in_row(app, selection, line, span) {
-            column = push_piece(
-                &mut text_spans,
-                &line_text,
-                span.start,
-                start,
-                column,
-                normal,
-                tab_width,
-            );
-            column = push_piece(
-                &mut text_spans,
-                &line_text,
-                start,
-                end,
-                column,
-                selected,
-                tab_width,
-            );
-            push_piece(
-                &mut text_spans,
-                &line_text,
-                end,
-                span.end,
-                column,
-                normal,
-                tab_width,
-            );
-        } else {
-            push_piece(
-                &mut text_spans,
-                &line_text,
-                span.start,
-                span.end,
-                0,
-                normal,
-                tab_width,
-            );
-        }
+        let selected_range = selection_in_row(app, selection, line, span);
+        let text_spans = row_spans(app, line, &line_text, span, selected_range, background);
 
         let number = if index == 0 {
             format!("{:>number_width$} ", line + 1)
         } else {
-            " ".repeat(usize::from(gutter))
+            format!("{:>number_width$} ", "·")
         };
         let number_style = if is_cursor_line {
             Style::default().fg(theme.accent).bg(background)
@@ -100,9 +58,22 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             Style::default().fg(theme.dim).bg(background)
         };
 
-        let mut spans = vec![Span::styled(number, number_style)];
-        spans.extend(text_spans);
-        lines.push(Line::from(spans));
+        let mut pieces = vec![Span::styled(number, number_style)];
+        let mut used = usize::from(gutter);
+        for piece in text_spans {
+            used += piece.width;
+            pieces.push(Span::styled(piece.text, piece.style));
+        }
+
+        let remaining = usize::from(area.width).saturating_sub(used);
+        if remaining > 0 {
+            pieces.push(Span::styled(
+                " ".repeat(remaining),
+                Style::default().bg(background),
+            ));
+        }
+
+        lines.push(Line::from(pieces));
     }
 
     if lines.is_empty() {
@@ -129,6 +100,79 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     }
 }
 
+struct Piece {
+    text: String,
+    width: usize,
+    style: Style,
+}
+
+/// Build the styled pieces for one visual row, splitting by syntax, selection
+/// and the row itself, and expanding tabs with a running column.
+fn row_spans(
+    app: &App,
+    line: usize,
+    line_text: &str,
+    span: crate::doc::wrap::Row,
+    selected: Option<(usize, usize)>,
+    background: Color,
+) -> Vec<Piece> {
+    let theme = &app.theme;
+    let tab_width = app.config.editor.tab_width;
+    let syntax: &[SynSpan] = app.syntax.line(line);
+    let (row_start, row_end) = (span.start, span.end);
+
+    let mut edges = vec![row_start, row_end];
+    if let Some((start, end)) = selected {
+        edges.push(start.clamp(row_start, row_end));
+        edges.push(end.clamp(row_start, row_end));
+    }
+    for span in syntax {
+        for edge in [span.start, span.end] {
+            if edge > row_start && edge < row_end {
+                edges.push(edge);
+            }
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+
+    let mut pieces = Vec::new();
+    let mut column = 0;
+
+    for pair in edges.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        if start >= end {
+            continue;
+        }
+
+        let mut style = syntax
+            .iter()
+            .find(|span| span.start <= start && start < span.end)
+            .map_or_else(Style::default, |span| span.style);
+        style.fg = Some(style.fg.unwrap_or(theme.fg));
+        let is_selected =
+            selected.is_some_and(|(sel_start, sel_end)| start >= sel_start && end <= sel_end);
+        style.bg = Some(if is_selected {
+            theme.selection_bg
+        } else {
+            background
+        });
+
+        let text = text::slice_chars(line_text, start, end);
+        let (expanded, next) = text::expand_tabs_from(&text, tab_width, column);
+        let width = next - column;
+        column = next;
+
+        pieces.push(Piece {
+            text: expanded,
+            width,
+            style,
+        });
+    }
+
+    pieces
+}
+
 /// Selection range for this row, in line-local character offsets.
 fn selection_in_row(
     app: &App,
@@ -144,22 +188,4 @@ fn selection_in_row(
     let from = local_start.max(span.start);
     let to = local_end.min(span.end);
     (from < to).then_some((from, to))
-}
-
-fn push_piece(
-    spans: &mut Vec<Span<'static>>,
-    line: &str,
-    from: usize,
-    to: usize,
-    start_col: usize,
-    style: Style,
-    tab_width: usize,
-) -> usize {
-    if from >= to {
-        return start_col;
-    }
-    let piece = text::slice_chars(line, from, to);
-    let (expanded, next) = text::expand_tabs_from(&piece, tab_width, start_col);
-    spans.push(Span::styled(expanded, style));
-    next
 }

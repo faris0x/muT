@@ -20,6 +20,7 @@ use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
 use crate::ui;
+use crate::ui::syntax::SyntaxCache;
 use crate::ui::theme::{self, Theme};
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
@@ -53,6 +54,7 @@ pub struct App {
     pub config: Config,
     pub keymap: Keymap,
     pub theme: Theme,
+    pub syntax: SyntaxCache,
     anchor: Option<Cursor>,
     goal: Option<usize>,
     message: Option<(String, Instant)>,
@@ -96,6 +98,7 @@ impl App {
 
         let keymap = config.keymap();
         let theme = theme::by_name(&config.theme.name);
+        let syntax = SyntaxCache::new(&config.theme.name);
 
         let mut app = Self {
             running: true,
@@ -110,6 +113,7 @@ impl App {
             config,
             keymap,
             theme,
+            syntax,
             anchor: None,
             goal: None,
             message,
@@ -118,6 +122,7 @@ impl App {
         };
         app.history.mark_saved();
         app.rebuild_wrap();
+        app.prepare();
         app
     }
 
@@ -154,6 +159,7 @@ impl App {
         self.height = height;
         self.rebuild_wrap();
         self.ensure_visible();
+        self.prepare();
         self.dirty = true;
     }
 
@@ -168,6 +174,7 @@ impl App {
             } else {
                 self.handle_prompt_key(key);
             }
+            self.prepare();
             self.dirty = true;
             return;
         }
@@ -175,6 +182,7 @@ impl App {
         if let Some(spec) = self.keymap.lookup(key) {
             tracing::debug!(command = spec.id, "dispatch");
             self.dispatch(spec.id);
+            self.prepare();
             self.dirty = true;
             return;
         }
@@ -182,9 +190,23 @@ impl App {
         if key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT {
             if let KeyCode::Char(ch) = key.code {
                 self.insert_text(&ch.to_string(), Group::Typing);
+                self.prepare();
                 self.dirty = true;
             }
         }
+    }
+
+    /// Refresh the syntax cache for the current buffer.
+    pub fn prepare(&mut self) {
+        let theme_name = self.config.theme.name.clone();
+        let is_tex = self
+            .buffer
+            .path()
+            .and_then(|path| path.extension())
+            .and_then(|ext| ext.to_str())
+            .is_none_or(|ext| ext == "tex");
+        self.syntax
+            .prepare(&self.buffer, &self.theme, &theme_name, is_tex);
     }
 
     fn dispatch(&mut self, id: &str) {

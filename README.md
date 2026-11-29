@@ -43,7 +43,6 @@ Build output and logs are ignored by git. The TUI log is at
 ```toml
 [theme]
 name = "frost"              # frost, ember or paper
-syntax = "base16-ocean.dark"
 
 [editor]
 tab_width = 4
