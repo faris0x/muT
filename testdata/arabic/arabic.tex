@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage{fontspec}
+
+\newfontfamily\arabicfont[Script=Arabic]{Noto Naskh Arabic}
+\TeXXeTstate=1
+
+\begin{document}
+
+This fixture exists for the bidi and shaping work. Build it with XeLaTeX. It
+avoids the bidi package so it builds on a minimal TeX Live.
+
+English text. {\arabicfont\beginR بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ \endR}
+
+Mixed text: the word {\arabicfont\beginR كتاب\endR} sits inside a sentence.
+
+A paragraph with several lines follows, so wrapping can be checked.
+
+{\arabicfont\beginR
+الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ الرَّحْمَٰنِ الرَّحِيمِ مَالِكِ يَوْمِ الدِّينِ
+\endR}
+
+\end{document}

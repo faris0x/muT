@@ -1,97 +1,67 @@
-# μT (muT)
+# muT
 
-A terminal-based LaTeX editor with Micro-like editing, asynchronous `pdflatex` compilation, Zathura preview, syntax highlighting, undo/redo, selection, bracket auto-closing, and more.
+A terminal LaTeX studio. One process, no external TeX installation, no second
+PDF viewer.
 
-## Dependencies
+muT is being rewritten for version 2. The `v2` branch is the work in progress.
+The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
-| Package | Required for |
-|---------|-------------|
-| `texlive-core` | `pdflatex` compilation |
-| `zathura` + `zathura-pdf-poppler` | Preview window (`Ctrl+P`) |
-| `rust` / `cargo` | Building from source |
+## Status
 
-## Installation
+Phase 0 of the rewrite: repository foundation, terminal lifecycle, logging,
+signal handling and the command registry. The editor, inspector and the
+embedded typesetting engine arrive in later phases. The design is driven by a
+written plan kept with the project notes.
 
-### AUR (Arch Linux)
+## Design
 
-```bash
-yay -S mut
-```
+- The editor owns the left of the screen. The inspector owns the right and can
+  be toggled off, showing the preview, log, files, outline or git.
+- Every action is a command with a name, a category and a default key. The
+  palette, the help card and the hint footer are generated from that table.
+- The engine runs in process, so a keystroke can reach a rendered equation in
+  milliseconds.
+- A failed build keeps the last good render visible with an error border. The
+  cursor never jumps on its own.
 
-All dependencies are installed automatically.
-
-### From source
-
-```bash
-git clone https://github.com/faris0x/muT.git
-cd muT
-make install
-```
-
-Ensure `~/.local/bin` is in your `PATH`.
-
-### Cargo
+## Build and run
 
 ```bash
-cargo install --git https://github.com/faris0x/muT.git
+cargo build --release
+./target/release/muT
 ```
 
-## Quick start
+During development:
 
 ```bash
-muT                    # New file with LaTeX template
-muT doc.tex            # Open existing file
+cargo run --
+cargo test
 ```
 
-| Key | Action |
-|-----|--------|
-| `Ctrl+S` | Save |
-| `Ctrl+O` | Open `.tex` file |
-| `Ctrl+N` | New file (LaTeX template) |
-| `Ctrl+Q` | Quit |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste |
-| `Ctrl+A` | Select all |
-| `Ctrl+F` | Find |
-| `Ctrl+R` | Replace (Enter next, `a` all) |
-| `Ctrl+G` | Go to line |
-| `Ctrl+B` | Build (async `pdflatex`) |
-| `Ctrl+P` | Toggle Zathura preview |
-| `Ctrl+E` | View build errors |
-| `Ctrl+H` | Keybinding reference |
-| `Ctrl+Up` / `Ctrl+Down` | Scroll view |
-| `Shift+Arrow` / `Home` / `End` / `PgUp` / `PgDn` | Extend selection |
-| `Tab` | Accept ghost `\end{X}` or 4 spaces |
+## Requirements
 
-### Auto-close
+- A terminal with the Kitty graphics protocol. Kitty is the supported terminal.
+- Rust 1.90 or newer to build.
+- No TeX installation is required at runtime once the embedded engine lands.
 
-| Type | Result |
-|------|--------|
-| `{` | `{}` with cursor between |
-| `(` | `()` with cursor between |
-| `$` | `$$` with cursor between |
-| `\begin{X}` then `}` | Ghost `\end{X}` (Tab to accept) |
+`git` is optional and only used by the git integration.
 
-### Auto-build
+## Logs
 
-The editor compiles via `pdflatex` 800ms after the last keystroke when modified. The PDF is written alongside the `.tex` file. Zathura auto-reloads it when open.
+The TUI cannot write to stderr, so diagnostics go to
+`$XDG_CACHE_HOME/muT/muT.log`. Set `MUT_LOG=debug` for more detail.
 
-## Configuration
+## Try it
 
-`~/.config/muT/config.toml`:
+`testdata/paper` is a small paper made for testing: structure, math, a figure,
+a table, cross references and a bibliography. `testdata/paper/broken.tex` fails
+on purpose. `testdata/arabic/arabic.tex` is a XeLaTeX fixture for the bidi work.
 
-```toml
-[theme]
-name = "dark"                    # "dark" | "light"
-syntax = "base16-ocean.dark"     # Syntect theme name or .tmTheme path
-
-[editor]
-tab_width = 4
-auto_save_interval = 10          # seconds, 0 = off
+```bash
+pdflatex -output-directory=/tmp/mut-demo testdata/paper/paper.tex
 ```
 
-Available syntax themes: `base16-ocean.dark`, `dracula`, `monokai`, `Solarized (dark)`, `Solarized (light)`, `InspiredGitHub`, `OneHalfDark`, `OneHalfLight`, and ~25 more from the Syntect library.
+## Licence
 
-## License
-
-MIT
+AGPL-3.0-only. The embedded engine, PhiTeX, is also AGPL-3.0-only. See
+`LICENSE` and `NOTICE`.

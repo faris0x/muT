@@ -1,0 +1,52 @@
+\section{Method}
+\label{sec:method}
+
+Let $f \colon [0,1] \to \mathbb{R}$ be continuous. We approximate the integral
+by a weighted sum,
+\begin{equation}
+  \int_0^1 f(x)\,\mathrm{d}x \approx \sum_{k=1}^{n} w_k f(x_k),
+  \label{eq:quad}
+\end{equation}
+where the weights $w_k$ come from the trapezoidal rule.
+
+\begin{theorem}[Error bound]
+\label{thm:error}
+If $f$ is twice differentiable with $\lVert f'' \rVert_\infty \le M$, then the
+error of \eqref{eq:quad} is at most $M h^2 / 12$ for step size $h = 1/n$.
+\end{theorem}
+
+\begin{proof}
+Expand $f$ around each node and integrate the remainder term by term.
+\end{proof}
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Method & Nodes & Error \\
+    \midrule
+    Trapezoid & $n+1$   & $O(h^2)$ \\
+    Simpson   & $2n+1$  & $O(h^4)$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Quadrature rules compared.}
+  \label{tab:rules}
+\end{table}
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}[scale=2.2]
+    \draw[->] (0,0) -- (1.2,0) node[right] {$x$};
+    \draw[->] (0,0) -- (0,1.2) node[above] {$y$};
+    \draw[domain=0:1,smooth,variable=\x,blue,thick] plot ({\x},{\x*\x});
+    \foreach \x in {0,0.25,...,1} {
+      \draw[gray] (\x,0) -- (\x,{\x*\x});
+    }
+    \node[blue] at (0.82,0.95) {$y=x^2$};
+  \end{tikzpicture}
+  \caption{A curve sampled on a uniform grid.}
+  \label{fig:curve}
+\end{figure}
+
+Figure~\ref{fig:curve} and Table~\ref{tab:rules} exercise floats and
+references. Theorem~\ref{thm:error} exercises the theorem environment.

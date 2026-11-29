@@ -1,6 +1,4 @@
-.PHONY: build release run run-file test clean bundle
-
-# ── Build ────────────────────────────────────────────────────────
+.PHONY: build release fast run test fmt fmt-check clippy check install clean
 
 build:
 	cargo build
@@ -8,20 +6,25 @@ build:
 release:
 	cargo build --release
 
-# ── Run ──────────────────────────────────────────────────────────
+fast:
+	cargo build --profile fastdev
 
 run:
-	cargo run
-
-run-file:
-	cargo run -- $(FILE)
-
-# ── Test ─────────────────────────────────────────────────────────
+	cargo run --
 
 test:
 	cargo test
 
-# ── Install (local user, no root) ────────────────────────────────
+fmt:
+	cargo fmt
+
+fmt-check:
+	cargo fmt --check
+
+clippy:
+	cargo clippy --all-targets -- -D warnings
+
+check: fmt-check clippy test
 
 prefix ?= $(HOME)/.local
 install: release
@@ -30,20 +33,7 @@ install: release
 	cp resources/muT.desktop $(prefix)/share/applications/muT.desktop
 	cp resources/muT.1 $(prefix)/share/man/man1/muT.1
 	cp resources/muT.svg $(prefix)/share/icons/hicolor/scalable/apps/muT.svg
-	@echo "Installed to $(prefix).  Ensure $(prefix)/bin is in your PATH."
-
-# ── Package (AUR style, requires makepkg) ───────────────────────
-
-package: PKGBUILD .SRCINFO resources/muT.desktop resources/muT.1
-	makepkg -f
-
-# ── Maintenance ──────────────────────────────────────────────────
+	@echo "Installed to $(prefix). Ensure $(prefix)/bin is in your PATH."
 
 clean:
 	cargo clean
-
-# ── TeX bundle ───────────────────────────────────────────────────
-
-# The tectonic support bundle (~30 MB) is auto-downloaded on the
-# first Ctrl+B and cached at ~/.cache/Tectonic/.  No manual setup
-# is required.  Run `make build` first, then start the editor.

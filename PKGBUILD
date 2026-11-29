@@ -1,5 +1,8 @@
 # Maintainer: faris0x <farisalfarhan@icloud.com>
 # Contributor: faris0x <farisalfarhan@icloud.com>
+#
+# This packaging still describes muT 1.1.0. It is rewritten for 2.0.0 in
+# phase 9 of the v2 plan.
 
 pkgname=mut
 pkgver=1.1.0

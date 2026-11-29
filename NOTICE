@@ -1,0 +1,12 @@
+muT includes PhiTeX, an incremental TeX engine.
+
+PhiTeX
+  Copyright the PhiTeX contributors, King Abdullah University of Science and
+  Technology.
+  Source: https://github.com/accl-kaust/PhiTeX
+  Licence: GNU Affero General Public License, version 3 only.
+  Pinned revision: 69eea3393206fe553b77266df1bd3be98402d6b4
+
+The full licence text of both projects is the AGPL-3.0-only text in LICENSE.
+Source for this build is available at https://github.com/faris0x/muT and from
+the package that distributed it.

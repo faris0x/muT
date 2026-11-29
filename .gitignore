@@ -7,3 +7,16 @@ target/
 .DS_Store
 *.pyc
 __pycache__/
+
+# LaTeX build output from the test fixtures
+testdata/**/*.aux
+testdata/**/*.bbl
+testdata/**/*.blg
+testdata/**/*.fdb_latexmk
+testdata/**/*.fls
+testdata/**/*.log
+testdata/**/*.out
+testdata/**/*.pdf
+testdata/**/*.synctex.gz
+testdata/**/*.toc
+testdata/**/*.xdv

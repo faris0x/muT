@@ -1,0 +1,34 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+
+\title{Incremental Typesetting for the Terminal}
+\author{Faris Alfarhan}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A small fixture document for muT. It exercises structure, mathematics, a figure,
+a table, cross references and a bibliography. The deliberate error lives in
+\texttt{broken.tex}.
+\end{abstract}
+
+\tableofcontents
+
+\input{sections/intro}
+\input{sections/method}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

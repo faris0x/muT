@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Faris Alfarhan
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod app;
-pub mod buffer;
+pub mod cli;
+pub mod commands;
 pub mod config;
-pub mod cursor;
-pub mod history;
-pub mod latex;
-pub mod search;
-pub mod syntax;
+pub mod doc;
+pub mod fs;
+pub mod git;
+pub mod logging;
+pub mod pdf;
+pub mod term;
+pub mod tex;
 pub mod ui;

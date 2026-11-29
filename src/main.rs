@@ -1,43 +1,37 @@
 // Copyright (c) 2026 Faris Alfarhan
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 
-use mu_t::app::App;
 use std::path::PathBuf;
 
-fn main() -> color_eyre::Result<()> {
+use color_eyre::Result;
+use mu_t::{app::App, cli, logging, term};
+
+fn main() -> Result<()> {
     color_eyre::install()?;
+    let log_path = logging::init()?;
+    install_panic_hook();
+    term::signals::install()?;
 
-    let args: Vec<String> = std::env::args().collect();
-
-    // Parse CLI args for --help and --version
-    if args.len() > 1 {
-        match args[1].as_str() {
-            "--help" | "-h" => {
-                println!("Usage: muT [file]");
-                println!();
-                println!("A terminal-based LaTeX editor (μT)");
-                println!();
-                println!("Options:");
-                println!("  -h, --help     Show this help message");
-                println!("  -v, --version  Show version information");
-                println!();
-                println!("Keybindings: see man muT(1) or Ctrl+H within the editor");
-                return Ok(());
-            }
-            "--version" | "-v" => {
-                println!("muT {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
-            }
-            _ => {}
-        }
+    let args = cli::parse();
+    if args.help {
+        cli::print_help();
+        return Ok(());
+    }
+    if args.version {
+        println!("muT {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     }
 
-    let mut app = if args.len() > 1 {
-        App::open_file(PathBuf::from(&args[1]))
-    } else {
-        App::new()
-    };
+    let target: Option<PathBuf> = args.target;
+    App::new(target, log_path).run()
+}
 
-    app.run()?;
-    Ok(())
+/// Restore the terminal before the error report is printed. The previous hook
+/// is the one colour-eyre installed, so the backtrace still renders normally.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        term::restore_now();
+        previous(info);
+    }));
 }

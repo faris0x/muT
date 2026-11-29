@@ -1,8 +1,12 @@
 [package]
 name = "mu_t"
-version = "1.1.0"
+version = "2.0.0-alpha.1"
 edition = "2021"
-description = "A terminal-based LaTeX editor (μT)"
+rust-version = "1.90"
+description = "A terminal LaTeX studio (muT)"
+license = "AGPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/faris0x/muT"
 
 [lib]
 name = "mu_t"
@@ -12,12 +16,56 @@ name = "muT"
 path = "src/main.rs"
 
 [dependencies]
-ratatui = "0.30"
-crossterm = "0.29"
-ropey = "2.0.0-beta.1"
 color-eyre = "0.6"
-syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+crossterm = "0.29"
+ratatui = "0.30"
+signal-hook = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+# Document and text layers, used from phase 1 onward.
+ropey = "2.0.0-beta.1"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 
+# LaTeX engine, wired up in phase 3. Pinned to a reviewed revision because the
+# upstream crates are not published and the API is still alpha.
+phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4", optional = true }
+
+[features]
+default = []
+phitex = ["dep:phitex-live"]
+
+[dev-dependencies]
+pretty_assertions = "1"
+
+# Keep the local loop quick: no fat LTO, limited debug info.
+[profile.dev]
+debug = 1
+incremental = true
+
+# Release speed without the link cost of fat LTO.
+[profile.fastdev]
+inherits = "release"
+debug = 1
+incremental = true
+lto = "thin"
+codegen-units = 16
+
+# Matches the engine's release profile so local measurements are meaningful.
+[profile.release]
+debug = "line-tables-only"
+incremental = false
+lto = "fat"
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
