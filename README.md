@@ -36,6 +36,28 @@ fixture, including Arabic and wide characters in `testdata/arabic`.
 Build output and logs are ignored by git. The TUI log is at
 `$XDG_CACHE_HOME/muT/muT.log`.
 
+## Configuration
+
+`$XDG_CONFIG_HOME/muT/config.toml` is created on first run.
+
+```toml
+[theme]
+name = "frost"              # frost, ember or paper
+syntax = "base16-ocean.dark"
+
+[editor]
+tab_width = 4
+scrolloff = 4
+
+[keys]
+# Any command id can gain a key. Defaults stay bound.
+# "ctrl+k" = "file.save"
+```
+
+Bindings are resolved from the command registry, so every action in the
+editor has a stable id. A binding that names an unknown command, or a chord
+that cannot be parsed, is reported in the log instead of failing silently.
+
 ## Design
 
 - The editor owns the left of the screen. The inspector owns the right and can

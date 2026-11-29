@@ -7,7 +7,11 @@
 //! table and the status hints all read from this table, so a key can never
 //! exist without a name, and a name can never exist without a key.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+pub mod keymap;
+
+pub use keymap::Keymap;
+
+use crossterm::event::{KeyCode, KeyModifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chord {
@@ -29,6 +33,7 @@ pub enum Category {
     View,
     Build,
     Navigate,
+    Select,
 }
 
 #[derive(Debug)]
@@ -50,6 +55,32 @@ pub const CUT: &str = "edit.cut";
 pub const PASTE: &str = "edit.paste";
 pub const FIND: &str = "edit.find";
 pub const REPLACE: &str = "edit.replace";
+pub const NEWLINE: &str = "edit.newline";
+pub const TAB: &str = "edit.tab";
+pub const BACKSPACE: &str = "edit.backspace";
+pub const DELETE: &str = "edit.delete";
+
+pub const MOVE_LEFT: &str = "move.left";
+pub const MOVE_RIGHT: &str = "move.right";
+pub const MOVE_UP: &str = "move.up";
+pub const MOVE_DOWN: &str = "move.down";
+pub const MOVE_PAGE_UP: &str = "move.page_up";
+pub const MOVE_PAGE_DOWN: &str = "move.page_down";
+pub const MOVE_HOME: &str = "move.home";
+pub const MOVE_END: &str = "move.end";
+pub const MOVE_DOC_START: &str = "move.doc_start";
+pub const MOVE_DOC_END: &str = "move.doc_end";
+
+pub const SELECT_LEFT: &str = "select.left";
+pub const SELECT_RIGHT: &str = "select.right";
+pub const SELECT_UP: &str = "select.up";
+pub const SELECT_DOWN: &str = "select.down";
+pub const SELECT_PAGE_UP: &str = "select.page_up";
+pub const SELECT_PAGE_DOWN: &str = "select.page_down";
+pub const SELECT_HOME: &str = "select.home";
+pub const SELECT_END: &str = "select.end";
+pub const SELECT_DOC_START: &str = "select.doc_start";
+pub const SELECT_DOC_END: &str = "select.doc_end";
 
 pub static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
@@ -57,6 +88,12 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Quit",
         category: Category::App,
         keys: &[Chord::new(KeyCode::Char('q'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: REDRAW,
+        title: "Redraw",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
         id: SAVE,
@@ -113,36 +150,153 @@ pub static REGISTRY: &[CommandSpec] = &[
         keys: &[Chord::new(KeyCode::Char('r'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
-        id: REDRAW,
-        title: "Redraw",
-        category: Category::View,
-        keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::CONTROL)],
+        id: NEWLINE,
+        title: "New line",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Enter, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: TAB,
+        title: "Indent",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Tab, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: BACKSPACE,
+        title: "Backspace",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Backspace, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: DELETE,
+        title: "Delete",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Delete, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_LEFT,
+        title: "Move left",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Left, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_RIGHT,
+        title: "Move right",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Right, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_UP,
+        title: "Move up",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Up, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_DOWN,
+        title: "Move down",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Down, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_PAGE_UP,
+        title: "Page up",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::PageUp, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_PAGE_DOWN,
+        title: "Page down",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::PageDown, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_HOME,
+        title: "Line start",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Home, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_END,
+        title: "Line end",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::End, KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: MOVE_DOC_START,
+        title: "Document start",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::Home, KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: MOVE_DOC_END,
+        title: "Document end",
+        category: Category::Navigate,
+        keys: &[Chord::new(KeyCode::End, KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: SELECT_LEFT,
+        title: "Extend left",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::Left, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_RIGHT,
+        title: "Extend right",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::Right, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_UP,
+        title: "Extend up",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::Up, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_DOWN,
+        title: "Extend down",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::Down, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_PAGE_UP,
+        title: "Extend page up",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::PageUp, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_PAGE_DOWN,
+        title: "Extend page down",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::PageDown, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_HOME,
+        title: "Extend to line start",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::Home, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_END,
+        title: "Extend to line end",
+        category: Category::Select,
+        keys: &[Chord::new(KeyCode::End, KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
+        id: SELECT_DOC_START,
+        title: "Extend to document start",
+        category: Category::Select,
+        keys: &[Chord::new(
+            KeyCode::Home,
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        )],
+    },
+    CommandSpec {
+        id: SELECT_DOC_END,
+        title: "Extend to document end",
+        category: Category::Select,
+        keys: &[Chord::new(
+            KeyCode::End,
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        )],
     },
 ];
-
-/// Resolve a key press to a command. Later phases add mode-aware resolution.
-pub fn lookup(key: KeyEvent) -> Option<&'static CommandSpec> {
-    REGISTRY.iter().find(|spec| {
-        spec.keys
-            .iter()
-            .any(|chord| chord.code == key.code && chord.mods == key.modifiers)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ctrl_q_resolves_to_quit() {
-        let key = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        let spec = lookup(key).expect("ctrl+q is bound");
-        assert_eq!(spec.id, QUIT);
-    }
-
-    #[test]
-    fn unbound_key_resolves_to_nothing() {
-        let key = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT);
-        assert!(lookup(key).is_none());
-    }
-}

@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The editor: gutter, wrapped text rows, selection and the cursor.
+//! The editor body: gutter, wrapped text rows, selection and the cursor.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::app::{App, TAB_WIDTH};
+use crate::app::App;
 use crate::doc::text;
 use crate::ui::theme::Theme;
 
@@ -21,6 +21,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let mut line_text = String::new();
     let number_width = usize::from(gutter.saturating_sub(1));
     let selection = app.selection_range();
+    let tab_width = app.config.editor.tab_width;
 
     let first = app.scroll;
     let last = (app.scroll + rows).min(app.wrap.total_rows());
@@ -39,7 +40,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         let background = if is_cursor_line {
             theme.cursor_line_bg
         } else {
-            Color::Reset
+            theme.bg
         };
 
         let normal = Style::default().fg(theme.fg).bg(background);
@@ -56,11 +57,36 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
                 start,
                 column,
                 normal,
+                tab_width,
             );
-            column = push_piece(&mut text_spans, &line_text, start, end, column, selected);
-            push_piece(&mut text_spans, &line_text, end, span.end, column, normal);
+            column = push_piece(
+                &mut text_spans,
+                &line_text,
+                start,
+                end,
+                column,
+                selected,
+                tab_width,
+            );
+            push_piece(
+                &mut text_spans,
+                &line_text,
+                end,
+                span.end,
+                column,
+                normal,
+                tab_width,
+            );
         } else {
-            push_piece(&mut text_spans, &line_text, span.start, span.end, 0, normal);
+            push_piece(
+                &mut text_spans,
+                &line_text,
+                span.start,
+                span.end,
+                0,
+                normal,
+                tab_width,
+            );
         }
 
         let number = if index == 0 {
@@ -83,7 +109,10 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         lines.push(Line::from(""));
     }
 
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        area,
+    );
 
     if app.prompt().is_some() {
         return;
@@ -124,12 +153,13 @@ fn push_piece(
     to: usize,
     start_col: usize,
     style: Style,
+    tab_width: usize,
 ) -> usize {
     if from >= to {
         return start_col;
     }
     let piece = text::slice_chars(line, from, to);
-    let (expanded, next) = text::expand_tabs_from(&piece, TAB_WIDTH, start_col);
+    let (expanded, next) = text::expand_tabs_from(&piece, tab_width, start_col);
     spans.push(Span::styled(expanded, style));
     next
 }

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::commands;
+use crate::commands::{self, Keymap};
+use crate::config::Config;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
 use crate::doc::history::{Edit, Group, History, Transaction};
@@ -19,10 +20,10 @@ use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
 use crate::ui;
+use crate::ui::theme::{self, Theme};
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const MESSAGE_TIME: Duration = Duration::from_secs(5);
-pub const TAB_WIDTH: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptAction {
@@ -49,6 +50,9 @@ pub struct App {
     pub history: History,
     pub width: u16,
     pub height: u16,
+    pub config: Config,
+    pub keymap: Keymap,
+    pub theme: Theme,
     anchor: Option<Cursor>,
     goal: Option<usize>,
     message: Option<(String, Instant)>,
@@ -59,10 +63,14 @@ pub struct App {
 impl App {
     pub fn new(target: Option<PathBuf>) -> Self {
         let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
-        Self::with_size(target, width, height)
+        Self::with_config(target, width, height, Config::load())
     }
 
     pub fn with_size(target: Option<PathBuf>, width: u16, height: u16) -> Self {
+        Self::with_config(target, width, height, Config::default())
+    }
+
+    pub fn with_config(target: Option<PathBuf>, width: u16, height: u16, config: Config) -> Self {
         let mut buffer = Buffer::new();
         let mut message = None;
 
@@ -86,16 +94,22 @@ impl App {
             }
         }
 
+        let keymap = config.keymap();
+        let theme = theme::by_name(&config.theme.name);
+
         let mut app = Self {
             running: true,
             dirty: true,
             buffer,
             cursor: Cursor::new(),
             scroll: 0,
-            wrap: WrapMap::build(&Buffer::new(), 1, TAB_WIDTH),
+            wrap: WrapMap::build(&Buffer::new(), 1, config.editor.tab_width),
             history: History::new(),
             width,
             height,
+            config,
+            keymap,
+            theme,
             anchor: None,
             goal: None,
             message,
@@ -145,10 +159,12 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         if self.prompt.is_some() {
-            if let Some(spec) = commands::lookup(key) {
-                if spec.id == commands::QUIT {
-                    self.running = false;
-                }
+            if self
+                .keymap
+                .lookup(key)
+                .is_some_and(|spec| spec.id == commands::QUIT)
+            {
+                self.running = false;
             } else {
                 self.handle_prompt_key(key);
             }
@@ -156,63 +172,78 @@ impl App {
             return;
         }
 
-        if let Some(spec) = commands::lookup(key) {
+        if let Some(spec) = self.keymap.lookup(key) {
             tracing::debug!(command = spec.id, "dispatch");
-            match spec.id {
-                commands::QUIT => self.running = false,
-                commands::REDRAW => self.dirty = true,
-                commands::SAVE => self.save(),
-                commands::UNDO => self.undo(),
-                commands::REDO => self.redo(),
-                commands::SELECT_ALL => self.select_all(),
-                commands::COPY => self.copy(),
-                commands::CUT => self.cut(),
-                commands::PASTE => self.paste(),
-                commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
-                commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
-                _ => {}
-            }
+            self.dispatch(spec.id);
             self.dirty = true;
             return;
         }
 
-        if key.modifiers != KeyModifiers::NONE && key.modifiers != KeyModifiers::SHIFT {
-            return;
-        }
-
-        let select = key.modifiers.contains(KeyModifiers::SHIFT);
-
-        match key.code {
-            KeyCode::Esc => {
-                self.clear_selection();
+        if key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT {
+            if let KeyCode::Char(ch) = key.code {
+                self.insert_text(&ch.to_string(), Group::Typing);
+                self.dirty = true;
             }
-            KeyCode::Char(ch) => self.insert_text(&ch.to_string(), Group::Typing),
-            KeyCode::Enter => {
+        }
+    }
+
+    fn dispatch(&mut self, id: &str) {
+        match id {
+            commands::QUIT => self.running = false,
+            commands::REDRAW => self.dirty = true,
+            commands::SAVE => self.save(),
+            commands::UNDO => self.undo(),
+            commands::REDO => self.redo(),
+            commands::SELECT_ALL => self.select_all(),
+            commands::COPY => self.copy(),
+            commands::CUT => self.cut(),
+            commands::PASTE => self.paste(),
+            commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
+            commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
+            commands::NEWLINE => {
                 let indent = self.current_indent();
                 self.insert_text(&format!("\n{indent}"), Group::Insert);
             }
-            KeyCode::Tab => self.insert_text("    ", Group::Insert),
-            KeyCode::Backspace => self.backspace(),
-            KeyCode::Delete => self.delete(),
-            KeyCode::Up => self.move_rows(1, true, select),
-            KeyCode::Down => self.move_rows(1, false, select),
-            KeyCode::Left => self.move_left(select),
-            KeyCode::Right => self.move_right(select),
-            KeyCode::Home => self.move_home(select),
-            KeyCode::End => self.move_end(select),
-            KeyCode::PageUp => {
-                let rows = self.page_rows();
-                self.move_rows(rows, true, select);
+            commands::TAB => {
+                let spaces = " ".repeat(self.config.editor.tab_width);
+                self.insert_text(&spaces, Group::Insert);
             }
-            KeyCode::PageDown => {
+            commands::BACKSPACE => self.backspace(),
+            commands::DELETE => self.delete(),
+            commands::MOVE_LEFT => self.move_left(false),
+            commands::MOVE_RIGHT => self.move_right(false),
+            commands::MOVE_UP => self.move_rows(1, true, false),
+            commands::MOVE_DOWN => self.move_rows(1, false, false),
+            commands::MOVE_PAGE_UP => {
                 let rows = self.page_rows();
-                self.move_rows(rows, false, select);
+                self.move_rows(rows, true, false);
             }
+            commands::MOVE_PAGE_DOWN => {
+                let rows = self.page_rows();
+                self.move_rows(rows, false, false);
+            }
+            commands::MOVE_HOME => self.move_home(false),
+            commands::MOVE_END => self.move_end(false),
+            commands::MOVE_DOC_START => self.move_to_start(false),
+            commands::MOVE_DOC_END => self.move_to_end(false),
+            commands::SELECT_LEFT => self.move_left(true),
+            commands::SELECT_RIGHT => self.move_right(true),
+            commands::SELECT_UP => self.move_rows(1, true, true),
+            commands::SELECT_DOWN => self.move_rows(1, false, true),
+            commands::SELECT_PAGE_UP => {
+                let rows = self.page_rows();
+                self.move_rows(rows, true, true);
+            }
+            commands::SELECT_PAGE_DOWN => {
+                let rows = self.page_rows();
+                self.move_rows(rows, false, true);
+            }
+            commands::SELECT_HOME => self.move_home(true),
+            commands::SELECT_END => self.move_end(true),
+            commands::SELECT_DOC_START => self.move_to_start(true),
+            commands::SELECT_DOC_END => self.move_to_end(true),
             _ => {}
         }
-
-        self.ensure_visible();
-        self.dirty = true;
     }
 
     fn handle_prompt_key(&mut self, key: KeyEvent) {
@@ -654,6 +685,28 @@ impl App {
         self.ensure_visible();
     }
 
+    fn move_to_start(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_to_start();
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn move_to_end(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_to_end(&self.buffer);
+        self.goal = None;
+        self.ensure_visible();
+    }
+
     fn move_rows(&mut self, rows: usize, up: bool, select: bool) {
         if select {
             self.begin_selection();
@@ -677,11 +730,13 @@ impl App {
     }
 
     pub fn text_width(&self) -> usize {
-        usize::from(self.width.saturating_sub(self.gutter_width())).max(1)
+        let inner = self.width.saturating_sub(2);
+        usize::from(inner.saturating_sub(self.gutter_width())).max(1)
     }
 
     pub fn editor_rows(&self) -> usize {
-        usize::from(self.height.saturating_sub(1)).max(1)
+        // One status row and two border rows.
+        usize::from(self.height.saturating_sub(3)).max(1)
     }
 
     pub fn gutter_width(&self) -> u16 {
@@ -690,7 +745,11 @@ impl App {
     }
 
     pub fn rebuild_wrap(&mut self) {
-        self.wrap = WrapMap::build(&self.buffer, self.text_width(), TAB_WIDTH);
+        self.wrap = WrapMap::build(
+            &self.buffer,
+            self.text_width(),
+            self.config.editor.tab_width,
+        );
     }
 
     fn ensure_wrap(&mut self) {
@@ -707,7 +766,7 @@ impl App {
         self.ensure_wrap();
         let (row, _) = self.wrap.cursor_at(&self.buffer, self.cursor);
         let rows = self.editor_rows();
-        let margin = 4.min(rows.saturating_sub(1) / 2);
+        let margin = self.config.editor.scrolloff.min(rows.saturating_sub(1) / 2);
 
         if row < self.scroll + margin {
             self.scroll = row.saturating_sub(margin);
@@ -770,7 +829,7 @@ fn system_paste() -> Option<String> {
     let backends: [(&str, &[&str]); 3] = [
         ("wl-paste", &[]),
         ("xclip", &["-sel", "c", "-o"]),
-        ("pbpaste", &[]),
+        ("pbcopy", &[]),
     ];
     for (program, args) in backends {
         let Ok(output) = Command::new(program)
@@ -842,6 +901,13 @@ mod tests {
         assert_eq!(app.cursor, Cursor::new());
         assert!(app.buffer.line_count() > 10);
         assert_eq!(app.buffer.display_name(), "paper.tex");
+    }
+
+    #[test]
+    fn layout_reserves_the_frame_and_status() {
+        let app = App::with_size(None, 80, 24);
+        assert_eq!(app.text_width(), 80 - 2 - 2);
+        assert_eq!(app.editor_rows(), 21);
     }
 
     #[test]
@@ -1091,5 +1157,48 @@ mod tests {
         assert!(app.prompt().is_some());
         app.handle_key(key(KeyCode::Esc));
         assert!(app.prompt().is_none());
+    }
+
+    #[test]
+    fn a_configured_binding_adds_a_key() {
+        let config: Config = toml::from_str(
+            r#"
+            [keys]
+            "ctrl+d" = "file.save"
+            "#,
+        )
+        .unwrap();
+
+        let dir = std::env::temp_dir().join(format!("muT-keymap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bound.tex");
+        std::fs::write(&path, "a").unwrap();
+
+        let mut app = App::with_config(Some(path.clone()), 80, 24, config);
+        app.handle_key(key(KeyCode::End));
+        app.handle_key(key(KeyCode::Char('b')));
+
+        app.handle_key(ctrl('s'));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab");
+
+        app.handle_key(key(KeyCode::Char('c')));
+        app.handle_key(ctrl('d'));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn configured_tab_width_is_used() {
+        let config: Config = toml::from_str(
+            r"
+            [editor]
+            tab_width = 2
+            ",
+        )
+        .unwrap();
+        let mut app = App::with_config(None, 80, 24, config);
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.text(), "  ");
     }
 }
