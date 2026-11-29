@@ -1394,7 +1394,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mu_t"
+name = "mut"
 version = "2.0.0-alpha.5"
 dependencies = [
  "base64 0.22.1",

@@ -25,7 +25,7 @@ pub struct TitleImage {
 pub fn spawn(tint: (u8, u8, u8)) -> Receiver<Arc<TitleImage>> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
-        .name("muT-title".to_string())
+        .name("mut-title".to_string())
         .spawn(move || {
             if let Some(image) = cached(tint) {
                 let _ = tx.send(image);

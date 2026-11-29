@@ -27,15 +27,15 @@ clippy:
 check: fmt-check clippy test
 
 check-tty: build
-	bash scripts/check-tty.sh target/debug/muT
+	bash scripts/check-tty.sh target/debug/mut
 
 prefix ?= $(HOME)/.local
 install: release
 	mkdir -p $(prefix)/bin $(prefix)/share/applications $(prefix)/share/man/man1 $(prefix)/share/icons/hicolor/scalable/apps
-	cp target/release/muT $(prefix)/bin/muT
-	cp resources/muT.desktop $(prefix)/share/applications/muT.desktop
-	cp resources/muT.1 $(prefix)/share/man/man1/muT.1
-	cp resources/muT.svg $(prefix)/share/icons/hicolor/scalable/apps/muT.svg
+	cp target/release/mut $(prefix)/bin/mut
+	cp resources/mut.desktop $(prefix)/share/applications/mut.desktop
+	cp resources/mut.1 $(prefix)/share/man/man1/mut.1
+	cp resources/mut.svg $(prefix)/share/icons/hicolor/scalable/apps/mut.svg
 	@echo "Installed to $(prefix). Ensure $(prefix)/bin is in your PATH."
 
 clean:

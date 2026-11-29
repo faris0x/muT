@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use color_eyre::Result;
-use mu_t::{app::App, cli, logging, term};
+use r#mut::{app::App, cli, logging, term};
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -18,7 +18,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if args.version {
-        println!("muT {}", env!("CARGO_PKG_VERSION"));
+        println!("μT {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if args.selftest_panic {
@@ -34,7 +34,7 @@ fn main() -> Result<()> {
 fn selftest_panic() -> Result<()> {
     let (_guard, mut tui) = term::TerminalGuard::enter()?;
     let app = App::new(None);
-    tui.draw(|frame| mu_t::ui::render(&app, frame))?;
+    tui.draw(|frame| r#mut::ui::render(&app, frame))?;
     panic!("deliberate panic for the terminal restore check");
 }
 

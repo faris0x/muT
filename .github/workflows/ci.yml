@@ -24,6 +24,6 @@ jobs:
       - name: Test
         run: cargo test
       - name: Interactive smoke
-        run: cargo build && bash scripts/check-tty.sh target/debug/muT
+        run: cargo build && bash scripts/check-tty.sh target/debug/mut
       - name: Release build
         run: cargo build --release

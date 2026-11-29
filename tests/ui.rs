@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use mu_t::app::{App, Focus, InspectorTab};
-use mu_t::config::Config;
-use mu_t::tex::{Problem, Severity};
-use mu_t::ui;
-use mu_t::ui::theme;
+use r#mut::app::{App, Focus, InspectorTab};
+use r#mut::config::Config;
+use r#mut::tex::{Problem, Severity};
+use r#mut::ui;
+use r#mut::ui::theme;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -42,7 +42,6 @@ fn frame_and_status_are_drawn() {
     let text = text(&buffer);
     assert!(text.contains('┌'));
     assert!(text.contains("μT 2.0.0"));
-    assert!(text.contains("NORMAL"));
     assert!(text.contains("Ctrl+Q"));
 }
 

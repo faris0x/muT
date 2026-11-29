@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn load_and_save_round_trip() {
-        let dir = std::env::temp_dir().join(format!("muT-buffer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mut-buffer-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("round.tex");
         std::fs::write(&path, "alpha\nbeta\n").unwrap();
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn save_in_place_clears_the_flag() {
-        let dir = std::env::temp_dir().join(format!("muT-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mut-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("save.tex");
         std::fs::write(&path, "x").unwrap();

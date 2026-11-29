@@ -14,16 +14,39 @@ fn base(env: &str, fallback: &str) -> PathBuf {
     }
 }
 
+/// The directory name is `mut`; move a directory from the old `muT` name on
+/// first run so caches survive the rename. A partial new directory is merged
+/// entry by entry, so a cache created before the rename is not lost.
+fn renamed(env: &str, fallback: &str, name: &str, old: &str) -> PathBuf {
+    let base = base(env, fallback);
+    let path = base.join(name);
+    let previous = base.join(old);
+    if previous.exists() {
+        if !path.exists() {
+            let _ = std::fs::rename(&previous, &path);
+        } else if let Ok(entries) = std::fs::read_dir(&previous) {
+            for entry in entries.flatten() {
+                let target = path.join(entry.file_name());
+                if !target.exists() {
+                    let _ = std::fs::rename(entry.path(), target);
+                }
+            }
+            let _ = std::fs::remove_dir(&previous);
+        }
+    }
+    path
+}
+
 pub fn config_dir() -> PathBuf {
-    base("XDG_CONFIG_HOME", ".config").join("muT")
+    renamed("XDG_CONFIG_HOME", ".config", "mut", "muT")
 }
 
 pub fn state_dir() -> PathBuf {
-    base("XDG_STATE_HOME", ".local/state").join("muT")
+    renamed("XDG_STATE_HOME", ".local/state", "mut", "muT")
 }
 
 pub fn cache_dir() -> PathBuf {
-    base("XDG_CACHE_HOME", ".cache").join("muT")
+    renamed("XDG_CACHE_HOME", ".cache", "mut", "muT")
 }
 
 pub fn config_file() -> PathBuf {
@@ -31,7 +54,7 @@ pub fn config_file() -> PathBuf {
 }
 
 pub fn log_file() -> PathBuf {
-    cache_dir().join("muT.log")
+    cache_dir().join("mut.log")
 }
 
 pub fn session_dir() -> PathBuf {

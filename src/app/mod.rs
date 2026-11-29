@@ -91,6 +91,8 @@ const PREVIEW_ID: u32 = 100;
 const TITLE_ID: u32 = 101;
 const PREVIEW_DPI: u32 = 600;
 const PREVIEW_DPI_FAST: u32 = 150;
+/// Pages kept warm on either side of the current one.
+const PREFETCH_PAGES: usize = 5;
 
 pub struct PreviewImage {
     pub png: Arc<Vec<u8>>,
@@ -135,12 +137,14 @@ struct RasterRequest {
     page: usize,
     dpi: u32,
     night: bool,
+    prefetch: bool,
 }
 
 struct RasterResult {
     page: usize,
     dpi: u32,
     night: bool,
+    prefetch: bool,
     rendered: Result<pdf::RenderedPage, String>,
 }
 
@@ -206,7 +210,9 @@ pub struct App {
     pub preview: Preview,
     pub title_image: Option<Arc<crate::ui::title::TitleImage>>,
     raster_tx: Option<Sender<RasterRequest>>,
+    prefetch_tx: Option<Sender<RasterRequest>>,
     raster_rx: Receiver<RasterResult>,
+    prefetch_key: Option<(u64, usize, bool)>,
     preview_placement: Option<PreviewPlacement>,
     preview_uploaded: Option<PreviewUpload>,
     title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
@@ -268,7 +274,7 @@ impl App {
             _ => TexSource::Shelf,
         };
         let (request_tx, report_rx) = spawn_build_worker(source);
-        let (raster_tx, raster_rx) = spawn_raster_worker();
+        let (raster_tx, prefetch_tx, raster_rx) = spawn_raster_worker();
         let accent = match theme.accent {
             ratatui::style::Color::Rgb(red, green, blue) => (red, green, blue),
             _ => (206, 214, 224),
@@ -297,7 +303,9 @@ impl App {
             preview: Preview::default(),
             title_image: None,
             raster_tx: Some(raster_tx),
+            prefetch_tx: Some(prefetch_tx),
             raster_rx,
+            prefetch_key: None,
             preview_placement: None,
             preview_uploaded: None,
             title_rx,
@@ -752,6 +760,14 @@ impl App {
             self.focus = Focus::Editor;
             return true;
         }
+        // Modified chords belong to the global keymap, even when the inspector
+        // has focus. Otherwise Ctrl+P would be read as a page turn.
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
         if self.inspector.tab == InspectorTab::Preview {
             match key.code {
                 KeyCode::Char('+' | '=') => self.preview_zoom(1.25),
@@ -759,10 +775,11 @@ impl App {
                 KeyCode::Char('0') => self.preview_reset(),
                 KeyCode::Char('n') | KeyCode::PageDown => self.preview_page(true),
                 KeyCode::Char('p') | KeyCode::PageUp => self.preview_page(false),
-                KeyCode::Char('h') | KeyCode::Left => self.preview_pan(-0.08, 0.0),
-                KeyCode::Char('l') | KeyCode::Right => self.preview_pan(0.08, 0.0),
-                KeyCode::Char('j') | KeyCode::Down => self.preview_pan(0.0, 0.08),
-                KeyCode::Char('k') | KeyCode::Up => self.preview_pan(0.0, -0.08),
+                KeyCode::Char('i') => self.preview_invert(),
+                KeyCode::Left => self.preview_pan(-0.08, 0.0),
+                KeyCode::Right => self.preview_pan(0.08, 0.0),
+                KeyCode::Down => self.preview_pan(0.0, 0.08),
+                KeyCode::Up => self.preview_pan(0.0, -0.08),
                 _ => return false,
             }
             return true;
@@ -779,7 +796,7 @@ impl App {
     }
 
     fn preview_visible(&self) -> bool {
-        self.inspector.open && self.inspector.tab == InspectorTab::Preview
+        self.overlay.is_none() && self.inspector.open && self.inspector.tab == InspectorTab::Preview
     }
 
     fn preview_zoom(&mut self, factor: f32) {
@@ -791,6 +808,12 @@ impl App {
         self.preview.zoom = 1.0;
         self.preview.pan = (0.5, 0.0);
         self.preview_placement = None;
+    }
+
+    fn preview_invert(&mut self) {
+        self.preview.night = !self.preview.night;
+        self.preview_placement = None;
+        self.request_preview();
     }
 
     fn preview_page(&mut self, next: bool) {
@@ -818,6 +841,7 @@ impl App {
 
     fn request_preview(&mut self) {
         self.request_preview_dpi(PREVIEW_DPI);
+        self.prefetch_preview();
     }
 
     fn request_preview_dpi(&mut self, dpi: u32) {
@@ -833,7 +857,43 @@ impl App {
             page: self.preview.page,
             dpi,
             night: self.preview.night,
+            prefetch: false,
         });
+    }
+
+    /// Warm the raster cache for the pages on either side of the current one.
+    /// The worker renders these only while no page is being requested, so a
+    /// page turn never waits behind the neighbours.
+    fn prefetch_preview(&mut self) {
+        let key = (self.preview.hash, self.preview.page, self.preview.night);
+        if self.prefetch_key == Some(key) || self.preview.pages <= 1 {
+            return;
+        }
+        let Some(pdf) = self.preview.pdf.clone() else {
+            return;
+        };
+        let Some(tx) = &self.prefetch_tx else {
+            return;
+        };
+        self.prefetch_key = Some(key);
+
+        let pages = self.preview.pages;
+        let current = self.preview.page;
+        for distance in 1..=PREFETCH_PAGES {
+            let mut neighbours = [None, None];
+            neighbours[0] = current.checked_add(distance).filter(|page| *page < pages);
+            neighbours[1] = current.checked_sub(distance);
+            for page in neighbours.into_iter().flatten() {
+                let _ = tx.send(RasterRequest {
+                    pdf: pdf.clone(),
+                    hash: self.preview.hash,
+                    page,
+                    dpi: PREVIEW_DPI,
+                    night: self.preview.night,
+                    prefetch: true,
+                });
+            }
+        }
     }
 
     fn tick_preview(&mut self) {
@@ -852,25 +912,30 @@ impl App {
             match result.rendered {
                 Ok(rendered) => {
                     self.preview.pages = rendered.pages;
-                    self.preview.page = result.page.min(rendered.pages.saturating_sub(1));
-                    self.preview.image = Some(Arc::new(PreviewImage {
-                        png: Arc::new(rendered.png),
-                        width: rendered.width,
-                        height: rendered.height,
-                        page: result.page,
-                        dpi: result.dpi,
-                        night: result.night,
-                    }));
-                    self.preview.error = None;
-                    self.preview_placement = None;
-                    self.dirty = true;
+                    if !result.prefetch {
+                        self.preview.page = result.page.min(rendered.pages.saturating_sub(1));
+                        self.preview.image = Some(Arc::new(PreviewImage {
+                            png: Arc::new(rendered.png),
+                            width: rendered.width,
+                            height: rendered.height,
+                            page: result.page,
+                            dpi: result.dpi,
+                            night: result.night,
+                        }));
+                        self.preview.error = None;
+                        self.preview_placement = None;
+                        self.dirty = true;
+                    }
                 }
                 Err(error) => {
-                    self.preview.error = Some(error);
-                    self.dirty = true;
+                    if !result.prefetch {
+                        self.preview.error = Some(error);
+                        self.dirty = true;
+                    }
                 }
             }
         }
+        self.prefetch_preview();
     }
 
     fn present_preview(&mut self, out: &mut impl Write) -> std::io::Result<()> {
@@ -1706,7 +1771,7 @@ fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<Buil
     let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
     let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
     std::thread::Builder::new()
-        .name("muT-build".to_string())
+        .name("mut-build".to_string())
         .spawn(move || {
             let mut backend: Box<dyn TexBackend> = backend(source);
             while let Ok(request) = request_rx.recv() {
@@ -1720,53 +1785,90 @@ fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<Buil
     (request_tx, report_rx)
 }
 
-fn spawn_raster_worker() -> (Sender<RasterRequest>, Receiver<RasterResult>) {
+fn spawn_raster_worker() -> (
+    Sender<RasterRequest>,
+    Sender<RasterRequest>,
+    Receiver<RasterResult>,
+) {
     let (raster_tx, raster_request_rx) = mpsc::channel::<RasterRequest>();
+    let (prefetch_tx, prefetch_request_rx) = mpsc::channel::<RasterRequest>();
     let (raster_result_tx, raster_rx) = mpsc::channel::<RasterResult>();
     let mut cache: Vec<(u64, usize, u32, bool, pdf::RenderedPage)> = Vec::new();
+    let mut focus: Option<(u64, usize)> = None;
     std::thread::Builder::new()
-        .name("muT-raster".to_string())
-        .spawn(move || {
-            while let Ok(request) = raster_request_rx.recv() {
-                let cached = cache.iter().find(|entry| {
-                    entry.0 == request.hash
-                        && entry.1 == request.page
-                        && entry.2 == request.dpi
-                        && entry.3 == request.night
-                });
-                let rendered = if let Some((_, _, _, _, page)) = cached {
-                    Ok(page.clone())
-                } else {
-                    let rendered =
-                        pdf::render_page(request.pdf, request.page, request.dpi, request.night);
-                    if let Ok(ref page) = rendered {
-                        cache.insert(
-                            0,
-                            (
-                                request.hash,
-                                request.page,
-                                request.dpi,
-                                request.night,
-                                page.clone(),
-                            ),
-                        );
-                        cache.truncate(4);
+        .name("mut-raster".to_string())
+        .spawn(move || loop {
+            // A page the user is looking at always goes before a neighbour.
+            let request = match raster_request_rx.recv_timeout(Duration::from_millis(25)) {
+                Ok(request) => request,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    match prefetch_request_rx.try_recv() {
+                        Ok(request) => request,
+                        Err(_) => continue,
                     }
-                    rendered
-                };
-                let result = RasterResult {
-                    page: request.page,
-                    dpi: request.dpi,
-                    night: request.night,
-                    rendered,
-                };
-                if raster_result_tx.send(result).is_err() {
-                    break;
                 }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+
+            if !request.prefetch {
+                focus = Some((request.hash, request.page));
+            } else if focus.is_some_and(|(hash, page)| {
+                hash != request.hash || page.abs_diff(request.page) > PREFETCH_PAGES
+            }) {
+                // A page turn made this neighbour stale.
+                continue;
+            }
+            if cache.first().is_some_and(|entry| entry.0 != request.hash) {
+                cache.clear();
+            }
+            if !request.prefetch && request.dpi == PREVIEW_DPI {
+                // Keep the window of warm pages tight, as a ring buffer would.
+                cache.retain(|entry| {
+                    entry.0 != request.hash
+                        || entry.2 != PREVIEW_DPI
+                        || entry.3 != request.night
+                        || entry.1.abs_diff(request.page) <= PREFETCH_PAGES
+                });
+            }
+
+            let rendered = if let Some((_, _, _, _, page)) = cache.iter().find(|entry| {
+                entry.0 == request.hash
+                    && entry.1 == request.page
+                    && entry.2 == request.dpi
+                    && entry.3 == request.night
+            }) {
+                Ok(page.clone())
+            } else {
+                let rendered =
+                    pdf::render_page(request.pdf, request.page, request.dpi, request.night);
+                if let Ok(ref page) = rendered {
+                    cache.insert(
+                        0,
+                        (
+                            request.hash,
+                            request.page,
+                            request.dpi,
+                            request.night,
+                            page.clone(),
+                        ),
+                    );
+                    cache.truncate(24);
+                }
+                rendered
+            };
+            let result = RasterResult {
+                page: request.page,
+                dpi: request.dpi,
+                night: request.night,
+                prefetch: request.prefetch,
+                rendered,
+            };
+            if raster_result_tx.send(result).is_err() {
+                break;
             }
         })
         .ok();
-    (raster_tx, raster_rx)
+    (raster_tx, prefetch_tx, raster_rx)
 }
 
 fn backend(source: TexSource) -> Box<dyn TexBackend> {
@@ -1954,7 +2056,7 @@ mod tests {
 
     #[test]
     fn missing_files_report_a_message() {
-        let app = App::with_size(Some(PathBuf::from("/nonexistent/muT.tex")), 80, 24);
+        let app = App::with_size(Some(PathBuf::from("/nonexistent/mut.tex")), 80, 24);
         assert!(app.message().is_some());
     }
 
@@ -2009,7 +2111,7 @@ mod tests {
 
     #[test]
     fn save_writes_the_buffer_to_disk() {
-        let dir = std::env::temp_dir().join(format!("muT-app-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mut-app-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("note.tex");
         std::fs::write(&path, "abc").unwrap();
@@ -2173,7 +2275,7 @@ mod tests {
         )
         .unwrap();
 
-        let dir = std::env::temp_dir().join(format!("muT-keymap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mut-keymap-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bound.tex");
         std::fs::write(&path, "a").unwrap();
@@ -2395,6 +2497,62 @@ mod tests {
         assert_eq!(app.inspector.tab, InspectorTab::Log);
         app.handle_key(key(KeyCode::F(4)));
         assert_eq!(app.inspector.tab, InspectorTab::Preview);
+    }
+
+    #[test]
+    fn overlays_hide_the_preview() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_size(Some(path), 120, 30);
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        assert!(app.preview_visible());
+
+        app.handle_key(ctrl('p'));
+        assert!(matches!(app.overlay(), Some(Overlay::Palette(_))));
+        assert!(!app.preview_visible());
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.preview_visible());
+
+        app.handle_key(key(KeyCode::F(1)));
+        assert!(matches!(app.overlay(), Some(Overlay::Help(_))));
+        assert!(!app.preview_visible());
+    }
+
+    #[test]
+    fn invert_toggles_the_page() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_size(Some(path), 120, 30);
+        app.inspector.open = true;
+        app.inspector.tab = InspectorTab::Preview;
+        app.focus = Focus::Inspector;
+
+        app.handle_key(key(KeyCode::Char('i')));
+        assert!(app.preview.night);
+        app.handle_key(key(KeyCode::Char('i')));
+        assert!(!app.preview.night);
+    }
+
+    #[test]
+    fn prefetch_warms_five_pages_each_side() {
+        let mut app = App::with_size(None, 120, 30);
+        let (tx, rx) = mpsc::channel();
+        app.prefetch_tx = Some(tx);
+        app.preview.pdf = Some(Arc::new(vec![1]));
+        app.preview.pages = 12;
+        app.preview.page = 5;
+        app.preview.hash = 7;
+
+        app.prefetch_preview();
+        let mut pages: Vec<usize> = rx
+            .try_iter()
+            .inspect(|request| assert!(request.prefetch))
+            .map(|request| request.page)
+            .collect();
+        pages.sort_unstable();
+        assert_eq!(pages, vec![0, 1, 2, 3, 4, 6, 7, 8, 9, 10]);
+
+        // The same page does not schedule the neighbours twice.
+        app.prefetch_preview();
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

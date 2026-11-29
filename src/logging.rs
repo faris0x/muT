@@ -29,7 +29,7 @@ pub fn init() -> Result<PathBuf> {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         log = %path.display(),
-        "muT starting"
+        "μT starting"
     );
 
     Ok(path)

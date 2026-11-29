@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=μT
+Comment=A terminal LaTeX studio
+Exec=mut %f
+Icon=mut
+Terminal=true
+Categories=Development;TeX;Office;
+MimeType=text/x-tex;
+StartupNotify=false

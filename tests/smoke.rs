@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use mu_t::app::App;
-use mu_t::ui;
+use r#mut::app::App;
+use r#mut::ui;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 

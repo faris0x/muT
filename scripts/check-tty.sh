@@ -3,7 +3,7 @@
 # was restored. This is the part of phase 0 that a unit test cannot cover.
 set -euo pipefail
 
-bin=${1:-target/debug/muT}
+bin=${1:-target/debug/mut}
 if [ ! -x "$bin" ]; then
   echo "check-tty: $bin is not executable" >&2
   exit 1
@@ -18,7 +18,7 @@ status=$?
 set -e
 
 if [ "$status" -ne 0 ]; then
-  echo "check-tty: muT exited with $status" >&2
+  echo "check-tty: μT exited with $status" >&2
   cat -v "$out" >&2
   exit 1
 fi

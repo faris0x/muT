@@ -22,7 +22,7 @@ pub fn parse() -> Args {
             "-v" | "--version" => version = true,
             "--selftest-panic" => selftest_panic = true,
             other if other.starts_with('-') && other != "-" => {
-                eprintln!("muT: unknown option {other}");
+                eprintln!("mut: unknown option {other}");
             }
             other => {
                 if target.is_none() {
@@ -41,7 +41,7 @@ pub fn parse() -> Args {
 }
 
 pub fn print_help() {
-    println!("Usage: muT [path]");
+    println!("Usage: mut [path]");
     println!();
     println!("A terminal LaTeX studio.");
     println!();

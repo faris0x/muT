@@ -8,11 +8,11 @@
 //! from a fixed seed, so a failure is reproducible.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use mu_t::app::App;
-use mu_t::doc::buffer::Buffer;
-use mu_t::doc::cursor::Cursor;
-use mu_t::doc::text;
-use mu_t::doc::wrap::WrapMap;
+use r#mut::app::App;
+use r#mut::doc::buffer::Buffer;
+use r#mut::doc::cursor::Cursor;
+use r#mut::doc::text;
+use r#mut::doc::wrap::WrapMap;
 
 const ALPHABET: &[char] = &[
     'a', 'Z', ' ', 'س', 'ل', 'ا', 'م', '日', 'é', '\u{301}', '\t', '🙂', '-', '\\',

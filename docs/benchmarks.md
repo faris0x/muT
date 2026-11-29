@@ -8,7 +8,7 @@ document built from `testdata/paper` plus repeated sections.
 | syntect, full document | 20.8 ms |
 | syntect, 50 line window from a checkpoint | 1.27 ms |
 | syntect, 50 line window with a fresh state | 1.27 ms |
-| muT scanner, full document | 0.20 ms |
+| μT scanner, full document | 0.20 ms |
 
 The syntect figures use `SyntaxSet::load_defaults_newlines`, which loads a
 precompiled dump, so set loading is excluded. Checkpoint states come from

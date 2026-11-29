@@ -3,7 +3,7 @@
 
 //! Command registry.
 //!
-//! Every action in muT is declared once here. Dispatch, the palette, the help
+//! Every action in μT is declared once here. Dispatch, the palette, the help
 //! table and the status hints all read from this table, so a key can never
 //! exist without a name, and a name can never exist without a key.
 

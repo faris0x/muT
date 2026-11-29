@@ -1,7 +1,7 @@
 # Maintainer: faris0x <farisalfarhan@icloud.com>
 # Contributor: faris0x <farisalfarhan@icloud.com>
 #
-# This packaging still describes muT 1.1.0. It is rewritten for 2.0.0 in
+# This packaging still describes μT 1.1.0. It is rewritten for 2.0.0 in
 # phase 9 of the v2 plan.
 
 pkgname=mut
@@ -34,17 +34,17 @@ package() {
   cd "$srcdir/muT-$pkgver"
 
   # Binary
-  install -Dm755 target/release/muT "$pkgdir/usr/bin/muT"
+  install -Dm755 target/release/mut "$pkgdir/usr/bin/mut"
 
   # Desktop entry
-  install -Dm644 resources/muT.desktop "$pkgdir/usr/share/applications/muT.desktop"
+  install -Dm644 resources/mut.desktop "$pkgdir/usr/share/applications/mut.desktop"
 
   # Icon
-  install -Dm644 resources/muT.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/muT.svg"
+  install -Dm644 resources/mut.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/mut.svg"
 
   # Man page
-  install -Dm644 resources/muT.1 "$pkgdir/usr/share/man/man1/muT.1"
+  install -Dm644 resources/mut.1 "$pkgdir/usr/share/man/man1/mut.1"
 
   # Shell completions (optional, bash)
-  install -Dm644 resources/completions/muT.bash "$pkgdir/usr/share/bash-completion/completions/muT" 2>/dev/null || true
+  install -Dm644 resources/completions/mut.bash "$pkgdir/usr/share/bash-completion/completions/mut" 2>/dev/null || true
 }

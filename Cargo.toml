@@ -1,18 +1,18 @@
 [package]
-name = "mu_t"
+name = "mut"
 version = "2.0.0-alpha.5"
 edition = "2021"
 rust-version = "1.90"
-description = "A terminal LaTeX studio (muT)"
+description = "A terminal LaTeX studio (μT)"
 license = "AGPL-3.0-only"
 readme = "README.md"
 repository = "https://github.com/faris0x/muT"
 
 [lib]
-name = "mu_t"
+name = "mut"
 
 [[bin]]
-name = "muT"
+name = "mut"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,6 +1,6 @@
 # Test fixtures
 
-These documents exist so muT has realistic material to open, build and break
+These documents exist so μT has realistic material to open, build and break
 while it is being developed.
 
 ## paper/

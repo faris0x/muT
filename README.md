@@ -1,9 +1,9 @@
-# muT
+# μT
 
 A terminal LaTeX studio. One process, no external TeX installation, no second
 PDF viewer.
 
-muT is being rewritten for version 2. The `v2` branch is the work in progress.
+μT is being rewritten for version 2. The `v2` branch is the work in progress.
 The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
@@ -48,11 +48,11 @@ The editor opens any UTF-8 file. The `testdata/paper` document is a good
 fixture, including Arabic and wide characters in `testdata/arabic`.
 
 Build output and logs are ignored by git. The TUI log is at
-`$XDG_CACHE_HOME/muT/muT.log`.
+`$XDG_CACHE_HOME/mut/mut.log`.
 
 ## Configuration
 
-`$XDG_CONFIG_HOME/muT/config.toml` is created on first run.
+`$XDG_CONFIG_HOME/mut/config.toml` is created on first run.
 
 ```toml
 [theme]
@@ -93,7 +93,7 @@ that cannot be parsed, is reported in the log instead of failing silently.
 
 ```bash
 cargo build --release
-./target/release/muT
+./target/release/mut
 ```
 
 During development:
@@ -115,7 +115,7 @@ cargo test
 ## Logs
 
 The TUI cannot write to stderr, so diagnostics go to
-`$XDG_CACHE_HOME/muT/muT.log`. Set `MUT_LOG=debug` for more detail.
+`$XDG_CACHE_HOME/mut/mut.log`. Set `MUT_LOG=debug` for more detail.
 
 ## Try it
 
@@ -124,7 +124,7 @@ a table, cross references and a bibliography. `testdata/paper/broken.tex` fails
 on purpose. `testdata/arabic/arabic.tex` is a XeLaTeX fixture for the bidi work.
 
 ```bash
-pdflatex -output-directory=/tmp/mut-demo testdata/paper/paper.tex
+./target/release/mut testdata/paper/paper.tex
 ```
 
 ## Licence

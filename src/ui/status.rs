@@ -40,19 +40,10 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
 fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let base = Style::default().bg(theme.border);
-    let mut spans = vec![
-        Span::styled(
-            " NORMAL ",
-            Style::default()
-                .fg(theme.accent)
-                .bg(theme.border)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(" {} ", app.buffer.display_name()),
-            base.fg(theme.fg),
-        ),
-    ];
+    let mut spans = vec![Span::styled(
+        format!(" {} ", app.buffer.display_name()),
+        base.fg(theme.fg),
+    )];
 
     if app.buffer.modified() {
         spans.push(Span::styled(

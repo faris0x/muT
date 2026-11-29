@@ -3,15 +3,15 @@
 
 use std::path::PathBuf;
 
-use mu_t::tex::embedded::PhitexBackend;
-use mu_t::tex::{BuildRequest, TexBackend, TexSource};
+use r#mut::tex::embedded::PhitexBackend;
+use r#mut::tex::{BuildRequest, TexBackend, TexSource};
 
 #[test]
 #[ignore = "needs TeX Live; the Shelf path is the default"]
 fn embedded_builds_and_rebuilds_incrementally() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
     let text = std::fs::read_to_string(&path).expect("the fixture");
-    let cache = mu_t::config::paths::cache_dir().join("phitex-test");
+    let cache = r#mut::config::paths::cache_dir().join("phitex-test");
 
     let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::TexLive);
 
@@ -55,7 +55,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
 fn shelf_builds_without_texlive() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
     let text = std::fs::read_to_string(&path).expect("the fixture");
-    let cache = mu_t::config::paths::cache_dir().join("phitex-shelf-test");
+    let cache = r#mut::config::paths::cache_dir().join("phitex-shelf-test");
 
     let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
     let report = backend.build(&BuildRequest {
@@ -93,7 +93,7 @@ fn shelf_builds_without_texlive() {
 fn shelf_reports_the_error_line() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/broken.tex");
     let text = std::fs::read_to_string(&path).expect("the fixture");
-    let cache = mu_t::config::paths::cache_dir().join("phitex-shelf-test");
+    let cache = r#mut::config::paths::cache_dir().join("phitex-shelf-test");
 
     let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
     let report = backend.build(&BuildRequest { path, text });
@@ -106,7 +106,7 @@ fn shelf_reports_the_error_line() {
     let error = report
         .problems
         .iter()
-        .find(|problem| problem.severity == mu_t::tex::Severity::Error)
+        .find(|problem| problem.severity == r#mut::tex::Severity::Error)
         .expect("an error");
     assert_eq!(error.line, 6, "\\undefinedcommand is on line 7");
 }

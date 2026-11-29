@@ -1,0 +1,93 @@
+.\" Man page for mut
+.\" Auto-generated. Send corrections to the maintainer.
+
+.TH MUT 1 "2026-11-29" "2.0.0-alpha.5" "User Commands"
+
+.SH NAME
+mut \- a terminal LaTeX studio (μT)
+
+.SH SYNOPSIS
+.B mut
+[\fIfile\fR]
+
+.SH DESCRIPTION
+.B μT
+is a terminal LaTeX studio. It edits, builds and previews a document in one
+process, with no external TeX installation and no separate PDF viewer.
+.PP
+The editor owns the left of the screen. The inspector on the right shows the
+compiled page, the build log and the problems. The engine is PhiTeX, and its
+files come from Shelf, so the first build fetches what it needs and later
+builds work offline.
+
+.SH OPTIONS
+.TP
+.BI file
+A LaTeX file to open on startup.
+
+.SH KEYBINDINGS
+.TP
+.B Ctrl+P
+Command palette.
+.TP
+.B F1
+Keybindings.
+.TP
+.B Ctrl+B
+Build the document.
+.TP
+.B Ctrl+Space
+Toggle the inspector.
+.TP
+.B Alt+1 / Alt+2 / Alt+3
+Inspector: problems, log, preview.
+.TP
+.B n / p
+Next and previous page in the preview.
+.TP
+.B + / - / 0
+Zoom in, zoom out and fit the preview.
+.TP
+.B i
+Invert the preview for a dark terminal.
+
+.SH CONFIGURATION
+Configuration file: \fI~/.config/mut/config.toml\fR
+.br
+Defaults:
+.IP
+[theme]
+name = "frost"
+.IP
+[editor]
+tab_width = 4
+scrolloff = 4
+.IP
+[build]
+auto = true
+delay_ms = 250
+.IP
+[tex]
+files = "shelf"
+
+.SH FILES
+.TP
+.I ~/.config/mut/config.toml
+User configuration file
+.TP
+.I ~/.cache/mut/
+Shelf pack cache, rendered title images and the log
+.TP
+.I ~/.cache/mut/mut.log
+Diagnostics from the running editor
+
+.SH ENVIRONMENT
+.TP
+.B MUT_LOG
+Log filter, for example \fBdebug\fR.
+
+.SH AUTHORS
+Written by the μT contributors.
+
+.SH BUGS
+Report bugs at https://github.com/faris0x/muT/issues

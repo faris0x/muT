@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Text helpers. Every public column in muT counts characters, and movement
+//! Text helpers. Every public column in μT counts characters, and movement
 //! happens in grapheme clusters so a cursor can never land inside one.
 //!
 //! A cluster with no width of its own, such as an orphan combining mark, is
