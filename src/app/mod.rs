@@ -266,7 +266,11 @@ impl App {
         };
         let (request_tx, report_rx) = spawn_build_worker(source);
         let (raster_tx, raster_rx) = spawn_raster_worker();
-        let title_rx = crate::ui::title::spawn();
+        let accent = match theme.accent {
+            ratatui::style::Color::Rgb(red, green, blue) => (red, green, blue),
+            _ => (206, 214, 224),
+        };
+        let title_rx = crate::ui::title::spawn(accent);
 
         let mut app = Self {
             running: true,

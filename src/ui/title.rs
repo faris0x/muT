@@ -22,16 +22,16 @@ pub struct TitleImage {
     pub height: u32,
 }
 
-pub fn spawn() -> Receiver<Arc<TitleImage>> {
+pub fn spawn(tint: (u8, u8, u8)) -> Receiver<Arc<TitleImage>> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("muT-title".to_string())
         .spawn(move || {
-            if let Some(image) = cached() {
+            if let Some(image) = cached(tint) {
                 let _ = tx.send(image);
                 return;
             }
-            if let Some(image) = build() {
+            if let Some(image) = build(tint) {
                 let _ = tx.send(image);
             }
         })
@@ -39,14 +39,15 @@ pub fn spawn() -> Receiver<Arc<TitleImage>> {
     rx
 }
 
-fn cache_path() -> PathBuf {
-    paths::cache_dir()
-        .join("title")
-        .join(format!("title-{}.png", env!("CARGO_PKG_VERSION")))
+fn cache_path((red, green, blue): (u8, u8, u8)) -> PathBuf {
+    paths::cache_dir().join("title").join(format!(
+        "title-{}-{red:02x}{green:02x}{blue:02x}.png",
+        env!("CARGO_PKG_VERSION")
+    ))
 }
 
-fn cached() -> Option<Arc<TitleImage>> {
-    let bytes = std::fs::read(cache_path()).ok()?;
+fn cached(tint: (u8, u8, u8)) -> Option<Arc<TitleImage>> {
+    let bytes = std::fs::read(cache_path(tint)).ok()?;
     let (width, height) = png_size(&bytes)?;
     Some(Arc::new(TitleImage {
         png: Arc::new(bytes),
@@ -64,7 +65,7 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-fn build() -> Option<Arc<TitleImage>> {
+fn build(tint: (u8, u8, u8)) -> Option<Arc<TitleImage>> {
     let dir = paths::cache_dir().join("title");
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join("title.tex");
@@ -85,8 +86,8 @@ fn build() -> Option<Arc<TitleImage>> {
     }
 
     let bytes = std::fs::read(report.pdf?).ok()?;
-    let page = pdf::render_page(Arc::new(bytes), 0, 240, false).ok()?;
-    let _ = std::fs::write(cache_path(), &page.png);
+    let page = pdf::render_title(Arc::new(bytes), tint).ok()?;
+    let _ = std::fs::write(cache_path(tint), &page.png);
 
     Some(Arc::new(TitleImage {
         png: Arc::new(page.png),

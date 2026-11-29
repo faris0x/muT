@@ -42,7 +42,11 @@ pub fn upload(out: &mut impl Write, id: u32, png: &[u8]) -> io::Result<()> {
     for (index, chunk) in chunks.iter().enumerate() {
         let more = u8::from(index + 1 < chunks.len());
         if index == 0 {
-            write!(out, "\x1b_Ga=t,f=100,o=z,t=d,i={id},q=2,m={more};")?;
+            write!(
+                out,
+                "\x1b_Ga=t,f=100,o=z,t=d,i={id},q=2,S={},m={more};",
+                png.len()
+            )?;
         } else {
             write!(out, "\x1b_Gm={more};")?;
         }
@@ -77,7 +81,7 @@ pub fn place(
     write!(out, "\x1b7\x1b[{};{}H", row + 1, column + 1)?;
     write!(
         out,
-        "\x1b_Ga=p,i={id},p=1,c={columns},r={rows},x={x},y={y},w={width},h={height},C=1,q=2\x1b\\"
+        "\x1b_Ga=p,i={id},p=1,c={columns},r={rows},x={x},y={y},w={width},h={height},C=1,z=1,q=2\x1b\\"
     )?;
     out.write_all(b"\x1b8")
 }
