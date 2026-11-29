@@ -58,7 +58,6 @@ pub fn render(app: &App, frame: &mut Frame) {
         render_editor_pane(app, frame, content_area, &theme);
     }
 
-    blank_title(app, frame, &theme);
     status::render(app, frame, status_area, &theme);
 
     if let Some(overlay) = app.overlay() {
@@ -68,34 +67,6 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::Help(state) => help::render(app, frame, area, state),
         }
     }
-}
-
-/// Clear the border line under the rendered title, so it does not strike
-/// through the glyphs. The transparent parts of the image then show the frame
-/// background.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-fn blank_title(app: &App, frame: &mut Frame, theme: &Theme) {
-    if app.title_image.is_none() || !crate::term::kitty::available() {
-        return;
-    }
-    let Some(image) = app.title_image.as_ref() else {
-        return;
-    };
-    let (cell_width, cell_height) = crate::term::cell_size();
-    let aspect = image.width as f32 / image.height.max(1) as f32;
-    let max = app.width.saturating_sub(2);
-    let columns = (aspect * (f32::from(cell_height) / f32::from(cell_width.max(1))))
-        .round()
-        .clamp(4.0, f32::from(max)) as u16;
-    let area = Rect::new(1, 0, columns.min(max), 1);
-    frame.render_widget(
-        Paragraph::new(" ".repeat(usize::from(area.width))).style(Style::default().bg(theme.bg)),
-        area,
-    );
 }
 
 fn render_editor_pane(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -122,7 +93,17 @@ fn render_editor_pane(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         .border_style(Style::default().fg(if focused { theme.accent } else { theme.border }))
         .style(Style::default().bg(theme.bg));
     let inner = block.inner(area);
-
     frame.render_widget(block, area);
-    editor::render(app, frame, inner, theme);
+
+    if app.title_image.is_some() && crate::term::kitty::available() {
+        let [header, body] =
+            Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
+        frame.render_widget(
+            Paragraph::new("").style(Style::default().bg(theme.bg)),
+            header,
+        );
+        editor::render(app, frame, body, theme);
+    } else {
+        editor::render(app, frame, inner, theme);
+    }
 }
