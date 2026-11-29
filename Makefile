@@ -1,4 +1,4 @@
-.PHONY: build release fast run test fmt fmt-check clippy check install clean
+.PHONY: build release fast run test fmt fmt-check clippy check check-tty install clean
 
 build:
 	cargo build
@@ -25,6 +25,9 @@ clippy:
 	cargo clippy --all-targets -- -D warnings
 
 check: fmt-check clippy test
+
+check-tty: build
+	bash scripts/check-tty.sh target/debug/muT
 
 prefix ?= $(HOME)/.local
 install: release

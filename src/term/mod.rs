@@ -22,7 +22,8 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
+use ratatui::layout::Rect;
+use ratatui::{Terminal, TerminalOptions, Viewport};
 
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
@@ -56,8 +57,25 @@ impl TerminalGuard {
             }
         }
 
-        let mut tui = Terminal::new(CrosstermBackend::new(out))?;
-        tui.clear()?;
+        // Some environments report no size at all, for example a bare pty.
+        // A fixed viewport keeps the app usable instead of failing at startup.
+        let tui = match crossterm::terminal::size() {
+            Ok((width, height)) if width > 0 && height > 0 => {
+                Terminal::new(CrosstermBackend::new(out))?
+            }
+            _ => {
+                tracing::warn!("terminal size unavailable, using a fixed 80x24 viewport");
+                Terminal::with_options(
+                    CrosstermBackend::new(out),
+                    TerminalOptions {
+                        viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+                    },
+                )?
+            }
+        };
+        // Entering the alternate screen clears it, and the first draw paints
+        // every cell. Calling Terminal::clear here would query the terminal
+        // for the cursor position, which hangs on an unresponsive pty.
         Ok((guard, tui))
     }
 }

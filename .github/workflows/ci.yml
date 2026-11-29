@@ -23,5 +23,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+      - name: Interactive smoke
+        run: cargo build && bash scripts/check-tty.sh target/debug/muT
       - name: Release build
         run: cargo build --release
