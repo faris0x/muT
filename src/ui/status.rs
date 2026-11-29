@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::app::App;
+use crate::app::{App, BuildState};
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -67,6 +67,22 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
     if let Some(message) = app.message() {
         spans.push(Span::styled(format!(" {message} "), base.fg(theme.dim)));
+    }
+
+    match &app.build {
+        BuildState::Building { .. } => spans.push(Span::styled(
+            " building ",
+            base.fg(theme.warn).add_modifier(Modifier::BOLD),
+        )),
+        BuildState::Ok { elapsed, .. } => spans.push(Span::styled(
+            format!(" {} ms ", elapsed.as_millis()),
+            base.fg(theme.ok),
+        )),
+        BuildState::Failed { errors, .. } => spans.push(Span::styled(
+            format!(" {errors} err "),
+            base.fg(theme.err).add_modifier(Modifier::BOLD),
+        )),
+        BuildState::Idle => {}
     }
 
     frame.render_widget(Paragraph::new(Line::from(spans)).style(base), area);

@@ -49,6 +49,12 @@ pub const QUIT: &str = "app.quit";
 pub const PALETTE: &str = "app.palette";
 pub const HELP: &str = "app.help";
 pub const REDRAW: &str = "app.redraw";
+pub const BUILD: &str = "build.run";
+pub const TOGGLE_INSPECTOR: &str = "view.toggle_inspector";
+pub const FOCUS_EDITOR: &str = "view.focus_editor";
+pub const FOCUS_INSPECTOR: &str = "view.focus_inspector";
+pub const INSPECTOR_PROBLEMS: &str = "view.inspector_problems";
+pub const INSPECTOR_LOG: &str = "view.inspector_log";
 pub const SAVE: &str = "file.save";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
@@ -106,6 +112,42 @@ pub static REGISTRY: &[CommandSpec] = &[
             Chord::new(KeyCode::F(1), KeyModifiers::NONE),
             Chord::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
         ],
+    },
+    CommandSpec {
+        id: BUILD,
+        title: "Build",
+        category: Category::Build,
+        keys: &[Chord::new(KeyCode::Char('b'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: TOGGLE_INSPECTOR,
+        title: "Toggle inspector",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char(' '), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: FOCUS_EDITOR,
+        title: "Focus editor",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('1'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: FOCUS_INSPECTOR,
+        title: "Focus inspector",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('2'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: INSPECTOR_PROBLEMS,
+        title: "Inspector: problems",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('1'), KeyModifiers::ALT)],
+    },
+    CommandSpec {
+        id: INSPECTOR_LOG,
+        title: "Inspector: log",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('2'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: REDRAW,

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
@@ -19,6 +20,7 @@ use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
+use crate::tex::{self, BuildReport, Problem, Severity, TexBackend};
 use crate::ui;
 use crate::ui::card;
 use crate::ui::syntax::SyntaxCache;
@@ -50,6 +52,52 @@ pub enum Overlay {
     Help(HelpState),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Editor,
+    Inspector,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectorTab {
+    Problems,
+    Log,
+}
+
+pub struct Inspector {
+    pub open: bool,
+    pub tab: InspectorTab,
+    pub selected: usize,
+    pub log_scroll: usize,
+}
+
+impl Default for Inspector {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tab: InspectorTab::Log,
+            selected: 0,
+            log_scroll: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum BuildState {
+    Idle,
+    Building {
+        started: Instant,
+    },
+    Ok {
+        elapsed: Duration,
+        pdf: Option<PathBuf>,
+    },
+    Failed {
+        elapsed: Duration,
+        errors: usize,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct Prompt {
     pub label: &'static str,
@@ -72,6 +120,12 @@ pub struct App {
     pub keymap: Keymap,
     pub theme: Theme,
     pub syntax: SyntaxCache,
+    pub inspector: Inspector,
+    pub focus: Focus,
+    pub build: BuildState,
+    pub problems: Vec<Problem>,
+    pub build_log: Vec<String>,
+    build_rx: Option<Receiver<BuildReport>>,
     anchor: Option<Cursor>,
     goal: Option<usize>,
     message: Option<(String, Instant)>,
@@ -132,6 +186,12 @@ impl App {
             keymap,
             theme,
             syntax,
+            inspector: Inspector::default(),
+            focus: Focus::Editor,
+            build: BuildState::Idle,
+            problems: Vec::new(),
+            build_log: Vec::new(),
+            build_rx: None,
             anchor: None,
             goal: None,
             message,
@@ -155,6 +215,7 @@ impl App {
 
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
         while self.running && !term::signals::stop_requested() {
+            self.poll_build();
             if self.dirty {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
@@ -213,15 +274,55 @@ impl App {
             return;
         }
 
+        if self.focus == Focus::Inspector {
+            match key.code {
+                KeyCode::Esc => {
+                    self.focus = Focus::Editor;
+                    self.dirty = true;
+                    return;
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.inspector_step(true);
+                    self.dirty = true;
+                    return;
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.inspector_step(false);
+                    self.dirty = true;
+                    return;
+                }
+                KeyCode::PageUp => {
+                    self.inspector_page(true);
+                    self.dirty = true;
+                    return;
+                }
+                KeyCode::PageDown => {
+                    self.inspector_page(false);
+                    self.dirty = true;
+                    return;
+                }
+                KeyCode::Enter => {
+                    self.inspector_enter();
+                    self.dirty = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         if let Some(spec) = self.keymap.lookup(key) {
             tracing::debug!(command = spec.id, "dispatch");
-            self.dispatch(spec.id);
+            if self.focus == Focus::Editor || is_global(spec.id) {
+                self.dispatch(spec.id);
+            }
             self.prepare();
             self.dirty = true;
             return;
         }
 
-        if key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT {
+        if self.focus == Focus::Editor
+            && (key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT)
+        {
             if let KeyCode::Char(ch) = key.code {
                 self.insert_text(&ch.to_string(), Group::Typing);
                 self.prepare();
@@ -257,6 +358,12 @@ impl App {
             commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
             commands::PALETTE => self.open_palette(),
             commands::HELP => self.open_help(),
+            commands::BUILD => self.build(),
+            commands::TOGGLE_INSPECTOR => self.toggle_inspector(),
+            commands::FOCUS_EDITOR => self.focus_editor(),
+            commands::FOCUS_INSPECTOR => self.focus_inspector(),
+            commands::INSPECTOR_PROBLEMS => self.show_inspector(InspectorTab::Problems),
+            commands::INSPECTOR_LOG => self.show_inspector(InspectorTab::Log),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
             commands::NEWLINE => {
                 let indent = self.current_indent();
@@ -302,6 +409,190 @@ impl App {
             commands::SELECT_DOC_END => self.move_to_end(true),
             _ => {}
         }
+    }
+
+    fn toggle_inspector(&mut self) {
+        if self.inspector.open {
+            self.inspector.open = false;
+            if self.focus == Focus::Inspector {
+                self.focus = Focus::Editor;
+            }
+        } else {
+            if self.width < 74 {
+                self.set_message("Terminal too narrow for the inspector");
+                return;
+            }
+            self.inspector.open = true;
+        }
+        self.rebuild_wrap();
+        self.ensure_visible();
+    }
+
+    fn show_inspector(&mut self, tab: InspectorTab) {
+        if self.width < 74 {
+            self.set_message("Terminal too narrow for the inspector");
+            return;
+        }
+        self.inspector.open = true;
+        self.inspector.tab = tab;
+        self.focus = Focus::Inspector;
+        self.rebuild_wrap();
+        self.ensure_visible();
+    }
+
+    fn focus_editor(&mut self) {
+        self.focus = Focus::Editor;
+    }
+
+    fn focus_inspector(&mut self) {
+        if !self.inspector.open {
+            if self.width < 74 {
+                self.set_message("Terminal too narrow for the inspector");
+                return;
+            }
+            self.inspector.open = true;
+            self.rebuild_wrap();
+            self.ensure_visible();
+        }
+        self.focus = Focus::Inspector;
+    }
+
+    fn inspector_step(&mut self, up: bool) {
+        match self.inspector.tab {
+            InspectorTab::Problems => {
+                let len = self.problems.len();
+                if len == 0 {
+                    return;
+                }
+                self.inspector.selected = if up {
+                    self.inspector.selected.saturating_sub(1)
+                } else {
+                    (self.inspector.selected + 1).min(len - 1)
+                };
+            }
+            InspectorTab::Log => {
+                self.inspector.log_scroll = if up {
+                    self.inspector.log_scroll.saturating_add(3)
+                } else {
+                    self.inspector.log_scroll.saturating_sub(3)
+                };
+            }
+        }
+    }
+
+    fn inspector_page(&mut self, up: bool) {
+        for _ in 0..5 {
+            self.inspector_step(up);
+        }
+    }
+
+    fn inspector_enter(&mut self) {
+        if self.inspector.tab != InspectorTab::Problems {
+            return;
+        }
+        let Some(problem) = self.problems.get(self.inspector.selected) else {
+            return;
+        };
+        let line = problem.line.min(self.buffer.line_count().saturating_sub(1));
+        self.cursor = Cursor { line, col: 0 };
+        self.focus = Focus::Editor;
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn build(&mut self) {
+        if matches!(self.build, BuildState::Building { .. }) {
+            self.set_message("A build is already running");
+            return;
+        }
+        let Some(path) = self.buffer.path().map(std::path::Path::to_path_buf) else {
+            self.set_message("Save the document before building");
+            return;
+        };
+        if self.buffer.modified() {
+            self.save();
+            if self.buffer.modified() {
+                return;
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        self.build_rx = Some(rx);
+        self.build = BuildState::Building {
+            started: Instant::now(),
+        };
+        self.set_message("Building...");
+        std::thread::spawn(move || {
+            let report = tex::PdflatexBackend.build(&path);
+            let _ = tx.send(report);
+        });
+    }
+
+    fn poll_build(&mut self) {
+        let received = match &self.build_rx {
+            Some(rx) => rx.try_recv(),
+            None => return,
+        };
+        match received {
+            Ok(report) => {
+                self.build_rx = None;
+                self.apply_report(report);
+                self.dirty = true;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.build_rx = None;
+                self.problems = vec![Problem {
+                    line: 0,
+                    severity: Severity::Error,
+                    message: "the build worker stopped".to_string(),
+                }];
+                self.build = BuildState::Failed {
+                    elapsed: Duration::ZERO,
+                    errors: 1,
+                };
+                self.set_message("Build failed");
+                self.open_problems();
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn apply_report(&mut self, report: BuildReport) {
+        let elapsed = report.elapsed;
+        self.build_log = report.log;
+        self.problems = report.problems;
+
+        if report.success {
+            self.build = BuildState::Ok {
+                elapsed,
+                pdf: report.pdf,
+            };
+            self.set_message(format!("Built in {} ms", elapsed.as_millis()));
+        } else {
+            let errors = self
+                .problems
+                .iter()
+                .filter(|p| p.severity == Severity::Error)
+                .count();
+            let errors = errors.max(1);
+            self.build = BuildState::Failed { elapsed, errors };
+            self.set_message(format!(
+                "Build failed with {errors} error{}",
+                if errors == 1 { "" } else { "s" }
+            ));
+            self.open_problems();
+        }
+    }
+
+    fn open_problems(&mut self) {
+        if self.width >= 74 && !self.inspector.open {
+            self.inspector.open = true;
+            self.rebuild_wrap();
+            self.ensure_visible();
+        }
+        self.inspector.tab = InspectorTab::Problems;
+        self.inspector.selected = 0;
     }
 
     fn handle_overlay_key(&mut self, key: KeyEvent) {
@@ -910,8 +1201,18 @@ impl App {
         self.ensure_visible();
     }
 
+    pub fn inspector_width(&self) -> u16 {
+        if !self.inspector.open {
+            return 0;
+        }
+        let max = self.width.saturating_sub(40);
+        let desired = (self.width * 38 / 100).max(30);
+        desired.min(max).min(90)
+    }
+
     pub fn text_width(&self) -> usize {
-        let inner = self.width.saturating_sub(2);
+        let editor_width = self.width.saturating_sub(self.inspector_width());
+        let inner = editor_width.saturating_sub(2);
         usize::from(inner.saturating_sub(self.gutter_width())).max(1)
     }
 
@@ -982,6 +1283,23 @@ impl App {
             _ => None,
         }
     }
+}
+
+fn is_global(id: &str) -> bool {
+    matches!(
+        id,
+        commands::QUIT
+            | commands::REDRAW
+            | commands::SAVE
+            | commands::PALETTE
+            | commands::HELP
+            | commands::BUILD
+            | commands::TOGGLE_INSPECTOR
+            | commands::FOCUS_EDITOR
+            | commands::FOCUS_INSPECTOR
+            | commands::INSPECTOR_PROBLEMS
+            | commands::INSPECTOR_LOG
+    )
 }
 
 fn fuzzy(haystack: &str, needle: &str) -> bool {
@@ -1433,6 +1751,70 @@ mod tests {
         app.handle_key(ctrl('p'));
         app.handle_key(ctrl('q'));
         assert!(!app.running);
+    }
+
+    #[test]
+    fn ctrl_space_toggles_the_inspector() {
+        let mut app = App::with_size(None, 120, 30);
+        let before = app.text_width();
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert!(app.inspector.open);
+        assert!(app.text_width() < before);
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+        assert!(!app.inspector.open);
+        assert_eq!(app.text_width(), before);
+    }
+
+    #[test]
+    fn a_failed_build_opens_the_problems_tab() {
+        let mut app = App::with_size(None, 120, 30);
+        app.apply_report(BuildReport {
+            success: false,
+            pdf: None,
+            problems: vec![Problem {
+                line: 4,
+                severity: Severity::Error,
+                message: "Undefined control sequence".to_string(),
+            }],
+            log: vec!["! Undefined control sequence.".to_string()],
+            elapsed: Duration::from_millis(3),
+        });
+        assert!(app.inspector.open);
+        assert_eq!(app.inspector.tab, InspectorTab::Problems);
+        assert!(matches!(app.build, BuildState::Failed { errors: 1, .. }));
+    }
+
+    #[test]
+    fn enter_jumps_to_the_selected_problem() {
+        let mut app = App::with_size(None, 120, 30);
+        app.buffer = Buffer::from_text("one\ntwo\nthree");
+        app.rebuild_wrap();
+        app.problems = vec![Problem {
+            line: 2,
+            severity: Severity::Error,
+            message: "bad".to_string(),
+        }];
+        app.inspector.open = true;
+        app.inspector.tab = InspectorTab::Problems;
+        app.focus = Focus::Inspector;
+
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.cursor.line, 2);
+        assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn inspector_keys_scroll_the_log() {
+        let mut app = App::with_size(None, 120, 30);
+        app.inspector.open = true;
+        app.inspector.tab = InspectorTab::Log;
+        app.focus = Focus::Inspector;
+        app.build_log = (0..100).map(|n| format!("line {n}")).collect();
+
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.inspector.log_scroll, 3);
+        app.handle_key(key(KeyCode::PageDown));
+        assert_eq!(app.inspector.log_scroll, 0);
     }
 
     #[test]

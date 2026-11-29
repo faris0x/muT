@@ -8,11 +8,11 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 2 of the rewrite: the UI shell. The editor sits in a frame with the
-version on the border, LaTeX is coloured from the active theme, and a command
-palette and generated keybinding card sit on a dimmed backdrop. Three themes
-ship, the keymap is configurable, and every movement is a named command. The
-inspector, preview and embedded engine arrive in phases 3 and 4.
+Phase 3 of the rewrite, in progress: the build pipeline and the inspector.
+`Ctrl+B` saves and builds, the status line reports the time or the error count,
+and the inspector shows problems and the raw log. The build runs through a
+pdflatex bridge for now; the embedded PhiTeX engine is the next step. Preview
+arrives with the PDF pipeline after that.
 
 ## Keys
 
@@ -27,6 +27,10 @@ inspector, preview and embedded engine arrive in phases 3 and 4.
 | `Ctrl+R` | Replace all |
 | `Ctrl+P` | Command palette |
 | `F1` / `Ctrl+H` | Keybindings |
+| `Ctrl+B` | Build the document |
+| `Ctrl+Space` | Toggle the inspector |
+| `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
+| `Alt+1` / `Alt+2` | Inspector: problems / log |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |

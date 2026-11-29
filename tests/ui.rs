@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use mu_t::app::App;
+use mu_t::app::{App, Focus, InspectorTab};
 use mu_t::config::Config;
+use mu_t::tex::{Problem, Severity};
 use mu_t::ui;
 use mu_t::ui::theme;
 use ratatui::backend::TestBackend;
@@ -118,4 +119,42 @@ fn the_paper_theme_paints_the_surface() {
     let app = App::with_config(None, 80, 24, config);
     let buffer = render(&app, 80, 24);
     assert_eq!(buffer[(5, 3)].bg, theme::paper().bg);
+}
+
+#[test]
+fn inspector_lists_problems() {
+    let mut app = App::with_size(None, 120, 24);
+    app.problems = vec![Problem {
+        line: 4,
+        severity: Severity::Error,
+        message: "Undefined control sequence".to_string(),
+    }];
+    app.inspector.open = true;
+    app.inspector.tab = InspectorTab::Problems;
+    app.focus = Focus::Inspector;
+    app.rebuild_wrap();
+
+    let buffer = render(&app, 120, 24);
+    let text = text(&buffer);
+    assert!(text.contains("Problems 1"));
+    assert!(text.contains("Undefined control"));
+    assert!(text.contains("Enter jump"));
+}
+
+#[test]
+fn inspector_shows_the_log_tail() {
+    let mut app = App::with_size(None, 120, 24);
+    app.build_log = vec![
+        "first line".to_string(),
+        "second line".to_string(),
+        "! error line".to_string(),
+    ];
+    app.inspector.open = true;
+    app.inspector.tab = InspectorTab::Log;
+    app.rebuild_wrap();
+
+    let text = text(&render(&app, 120, 24));
+    assert!(text.contains("second line"));
+    assert!(text.contains("! error line"));
+    assert!(text.contains("Log"));
 }
