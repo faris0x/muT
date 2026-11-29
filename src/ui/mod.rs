@@ -11,6 +11,7 @@ pub mod palette;
 pub mod status;
 pub mod syntax;
 pub mod theme;
+pub mod title;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -20,6 +21,24 @@ use ratatui::Frame;
 
 use crate::app::{App, Focus, Overlay};
 use crate::ui::theme::Theme;
+
+/// The screen rect the preview image covers: the inspector's content area,
+/// without its footer row.
+pub fn preview_rect(app: &App) -> Rect {
+    let area = Rect::new(0, 0, app.width, app.height);
+    let [content_area, _] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let width = app.inspector_width();
+    if width == 0 || content_area.width <= width {
+        return Rect::default();
+    }
+    let [_, inspector_area] =
+        Layout::horizontal([Constraint::Min(1), Constraint::Length(width)]).areas(content_area);
+    let inner = Block::bordered().inner(inspector_area);
+    let [preview_area, _] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    preview_area
+}
 
 pub fn render(app: &App, frame: &mut Frame) {
     let area = frame.area();
@@ -52,18 +71,22 @@ pub fn render(app: &App, frame: &mut Frame) {
 
 fn render_editor_pane(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let focused = app.focus == Focus::Editor;
-    let title = Line::from(vec![
-        Span::styled(
-            " μT ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{} ", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(theme.dim),
-        ),
-    ]);
+    let title = if app.title_image.is_some() && crate::term::kitty::available() {
+        Line::default()
+    } else {
+        Line::from(vec![
+            Span::styled(
+                " μT ",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{} ", env!("CARGO_PKG_VERSION")),
+                Style::default().fg(theme.dim),
+            ),
+        ])
+    };
 
     let block = Block::bordered()
         .title(title)

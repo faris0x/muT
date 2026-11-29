@@ -3,9 +3,11 @@
 
 //! Application shell: state, event loop and key dispatch.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
@@ -19,7 +21,9 @@ use crate::doc::history::{Edit, Group, History, Transaction};
 use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
+use crate::pdf;
 use crate::term;
+use crate::term::kitty;
 use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
 use crate::ui;
 use crate::ui::card;
@@ -62,6 +66,7 @@ pub enum Focus {
 pub enum InspectorTab {
     Problems,
     Log,
+    Preview,
 }
 
 pub struct Inspector {
@@ -80,6 +85,76 @@ impl Default for Inspector {
             log_scroll: 0,
         }
     }
+}
+
+const PREVIEW_ID: u32 = 100;
+const TITLE_ID: u32 = 101;
+const PREVIEW_DPI: u32 = 200;
+const PREVIEW_DPI_FAST: u32 = 120;
+
+pub struct PreviewImage {
+    pub png: Arc<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub page: usize,
+    pub dpi: u32,
+    pub night: bool,
+}
+
+pub struct Preview {
+    pub pages: usize,
+    pub page: usize,
+    pub zoom: f32,
+    pub pan: (f32, f32),
+    pub pdf: Option<Arc<Vec<u8>>>,
+    pub image: Option<Arc<PreviewImage>>,
+    pub error: Option<String>,
+    pub night: bool,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            pages: 0,
+            page: 0,
+            zoom: 1.0,
+            pan: (0.5, 0.0),
+            pdf: None,
+            image: None,
+            error: None,
+            night: false,
+        }
+    }
+}
+
+struct RasterRequest {
+    pdf: Arc<Vec<u8>>,
+    page: usize,
+    dpi: u32,
+    night: bool,
+}
+
+struct RasterResult {
+    page: usize,
+    dpi: u32,
+    night: bool,
+    rendered: Result<pdf::RenderedPage, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PreviewUpload {
+    page: usize,
+    dpi: u32,
+    night: bool,
+    length: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PreviewPlacement {
+    upload: PreviewUpload,
+    source: (u32, u32, u32, u32),
+    cells: (u16, u16),
+    at: (u16, u16),
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +200,16 @@ pub struct App {
     pub build: BuildState,
     pub problems: Vec<Problem>,
     pub build_log: Vec<String>,
+    pub preview: Preview,
+    pub title_image: Option<Arc<crate::ui::title::TitleImage>>,
+    raster_tx: Option<Sender<RasterRequest>>,
+    raster_rx: Receiver<RasterResult>,
+    preview_placement: Option<PreviewPlacement>,
+    preview_uploaded: Option<PreviewUpload>,
+    title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
+    title_uploaded: Option<usize>,
+    title_placement: Option<u16>,
+    preview_high_due: Option<Instant>,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
     build_due: Option<Instant>,
@@ -179,20 +264,9 @@ impl App {
             "texlive" => TexSource::TexLive,
             _ => TexSource::Shelf,
         };
-        let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
-        let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
-        std::thread::Builder::new()
-            .name("muT-build".to_string())
-            .spawn(move || {
-                let mut backend: Box<dyn TexBackend> = backend(source);
-                while let Ok(request) = request_rx.recv() {
-                    let report = backend.build(&request);
-                    if report_tx.send(report).is_err() {
-                        break;
-                    }
-                }
-            })
-            .ok();
+        let (request_tx, report_rx) = spawn_build_worker(source);
+        let (raster_tx, raster_rx) = spawn_raster_worker();
+        let title_rx = crate::ui::title::spawn();
 
         let mut app = Self {
             running: true,
@@ -213,6 +287,16 @@ impl App {
             build: BuildState::Idle,
             problems: Vec::new(),
             build_log: Vec::new(),
+            preview: Preview::default(),
+            title_image: None,
+            raster_tx: Some(raster_tx),
+            raster_rx,
+            preview_placement: None,
+            preview_uploaded: None,
+            title_rx,
+            title_uploaded: None,
+            title_placement: None,
+            preview_high_due: None,
             build_tx: Some(request_tx),
             build_rx: report_rx,
             build_due: None,
@@ -242,9 +326,15 @@ impl App {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
             self.tick_build();
+            self.poll_preview();
+            self.poll_title();
+            self.tick_preview();
             if self.dirty {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
+                self.present_preview(tui.backend_mut())?;
+                self.present_title(tui.backend_mut())?;
+                tui.backend_mut().flush()?;
             }
 
             if event::poll(POLL_TIMEOUT)? {
@@ -300,40 +390,9 @@ impl App {
             return;
         }
 
-        if self.focus == Focus::Inspector {
-            match key.code {
-                KeyCode::Esc => {
-                    self.focus = Focus::Editor;
-                    self.dirty = true;
-                    return;
-                }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    self.inspector_step(true);
-                    self.dirty = true;
-                    return;
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    self.inspector_step(false);
-                    self.dirty = true;
-                    return;
-                }
-                KeyCode::PageUp => {
-                    self.inspector_page(true);
-                    self.dirty = true;
-                    return;
-                }
-                KeyCode::PageDown => {
-                    self.inspector_page(false);
-                    self.dirty = true;
-                    return;
-                }
-                KeyCode::Enter => {
-                    self.inspector_enter();
-                    self.dirty = true;
-                    return;
-                }
-                _ => {}
-            }
+        if self.handle_inspector_key(key) {
+            self.dirty = true;
+            return;
         }
 
         if let Some(spec) = self.keymap.lookup(key) {
@@ -390,6 +449,7 @@ impl App {
             commands::FOCUS_INSPECTOR => self.focus_inspector(),
             commands::INSPECTOR_PROBLEMS => self.show_inspector(InspectorTab::Problems),
             commands::INSPECTOR_LOG => self.show_inspector(InspectorTab::Log),
+            commands::INSPECTOR_PREVIEW => self.show_inspector(InspectorTab::Preview),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
             commands::NEWLINE => {
                 let indent = self.current_indent();
@@ -462,6 +522,9 @@ impl App {
         self.inspector.open = true;
         self.inspector.tab = tab;
         self.focus = Focus::Inspector;
+        if tab == InspectorTab::Preview {
+            self.request_preview();
+        }
         self.rebuild_wrap();
         self.ensure_visible();
     }
@@ -496,6 +559,7 @@ impl App {
                     (self.inspector.selected + 1).min(len - 1)
                 };
             }
+            InspectorTab::Preview => {}
             InspectorTab::Log => {
                 self.inspector.log_scroll = if up {
                     self.inspector.log_scroll.saturating_add(3)
@@ -587,27 +651,35 @@ impl App {
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                if matches!(self.build, BuildState::Building { .. }) {
-                    self.problems = vec![Problem {
-                        line: 0,
-                        severity: Severity::Error,
-                        message: "the build worker stopped".to_string(),
-                    }];
-                    self.build = BuildState::Failed {
-                        elapsed: Duration::ZERO,
-                        errors: 1,
-                    };
-                    self.set_message("Build failed");
-                    self.open_problems();
+                if self.build_tx.is_some() {
+                    self.build_tx = None;
+                    if matches!(self.build, BuildState::Building { .. }) {
+                        self.problems = vec![Problem {
+                            line: 0,
+                            severity: Severity::Error,
+                            message: "the build worker stopped".to_string(),
+                        }];
+                        self.build = BuildState::Failed {
+                            elapsed: Duration::ZERO,
+                            errors: 1,
+                        };
+                        self.set_message("Build failed");
+                        self.open_problems();
+                    }
+                    self.dirty = true;
                 }
-                self.build_tx = None;
-                self.dirty = true;
             }
         }
     }
 
     fn apply_report(&mut self, report: BuildReport) {
         let elapsed = report.elapsed;
+        let refresh_preview = report.success;
+        if let Some(path) = report.pdf.as_deref() {
+            if let Ok(bytes) = std::fs::read(path) {
+                self.preview.pdf = Some(Arc::new(bytes));
+            }
+        }
         self.build_log = report.log;
         self.problems = report.problems;
 
@@ -616,7 +688,17 @@ impl App {
                 elapsed,
                 pdf: report.pdf,
             };
-            self.set_message(format!("Built in {} ms", elapsed.as_millis()));
+            if self.build_manual {
+                self.set_message(format!("Built in {} ms", elapsed.as_millis()));
+            }
+            if refresh_preview {
+                if self.build_manual {
+                    self.request_preview_dpi(PREVIEW_DPI);
+                } else {
+                    self.request_preview_dpi(PREVIEW_DPI_FAST);
+                    self.preview_high_due = Some(Instant::now() + Duration::from_millis(400));
+                }
+            }
         } else {
             let errors = self
                 .problems
@@ -625,12 +707,15 @@ impl App {
                 .count();
             let errors = errors.max(1);
             self.build = BuildState::Failed { elapsed, errors };
-            self.set_message(format!(
-                "Build failed with {errors} error{}",
-                if errors == 1 { "" } else { "s" }
-            ));
-            self.open_problems();
+            if self.build_manual {
+                self.set_message(format!(
+                    "Build failed with {errors} error{}",
+                    if errors == 1 { "" } else { "s" }
+                ));
+                self.open_problems();
+            }
         }
+        self.build_manual = false;
     }
 
     fn open_problems(&mut self) {
@@ -641,6 +726,263 @@ impl App {
         }
         self.inspector.tab = InspectorTab::Problems;
         self.inspector.selected = 0;
+    }
+
+    /// Handle a key while the inspector has focus. True when the key was
+    /// used, so global keys still reach the keymap.
+    fn handle_inspector_key(&mut self, key: KeyEvent) -> bool {
+        if self.focus != Focus::Inspector {
+            return false;
+        }
+        if key.code == KeyCode::Esc {
+            self.focus = Focus::Editor;
+            return true;
+        }
+        if self.inspector.tab == InspectorTab::Preview {
+            match key.code {
+                KeyCode::Char('+' | '=') => self.preview_zoom(1.25),
+                KeyCode::Char('-') => self.preview_zoom(0.8),
+                KeyCode::Char('0') => self.preview_reset(),
+                KeyCode::Char('n') | KeyCode::PageDown => self.preview_page(true),
+                KeyCode::Char('p') | KeyCode::PageUp => self.preview_page(false),
+                KeyCode::Char('h') | KeyCode::Left => self.preview_pan(-0.08, 0.0),
+                KeyCode::Char('l') | KeyCode::Right => self.preview_pan(0.08, 0.0),
+                KeyCode::Char('j') | KeyCode::Down => self.preview_pan(0.0, 0.08),
+                KeyCode::Char('k') | KeyCode::Up => self.preview_pan(0.0, -0.08),
+                _ => return false,
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.inspector_step(true),
+            KeyCode::Down | KeyCode::Char('j') => self.inspector_step(false),
+            KeyCode::PageUp => self.inspector_page(true),
+            KeyCode::PageDown => self.inspector_page(false),
+            KeyCode::Enter => self.inspector_enter(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn preview_visible(&self) -> bool {
+        self.inspector.open && self.inspector.tab == InspectorTab::Preview
+    }
+
+    fn preview_zoom(&mut self, factor: f32) {
+        self.preview.zoom = (self.preview.zoom * factor).clamp(1.0, 8.0);
+        self.preview_placement = None;
+    }
+
+    fn preview_reset(&mut self) {
+        self.preview.zoom = 1.0;
+        self.preview.pan = (0.5, 0.0);
+        self.preview_placement = None;
+    }
+
+    fn preview_page(&mut self, next: bool) {
+        if self.preview.pages == 0 {
+            return;
+        }
+        self.preview.page = if next {
+            (self.preview.page + 1).min(self.preview.pages - 1)
+        } else {
+            self.preview.page.saturating_sub(1)
+        };
+        self.preview.pan = (0.5, 0.0);
+        self.preview.zoom = 1.0;
+        self.request_preview();
+    }
+
+    fn preview_pan(&mut self, dx: f32, dy: f32) {
+        if self.preview.zoom <= 1.0 {
+            return;
+        }
+        self.preview.pan.0 = (self.preview.pan.0 + dx).clamp(0.0, 1.0);
+        self.preview.pan.1 = (self.preview.pan.1 + dy).clamp(0.0, 1.0);
+        self.preview_placement = None;
+    }
+
+    fn request_preview(&mut self) {
+        self.request_preview_dpi(PREVIEW_DPI);
+    }
+
+    fn request_preview_dpi(&mut self, dpi: u32) {
+        let Some(pdf) = self.preview.pdf.clone() else {
+            return;
+        };
+        let Some(tx) = &self.raster_tx else {
+            return;
+        };
+        let _ = tx.send(RasterRequest {
+            pdf,
+            page: self.preview.page,
+            dpi,
+            night: self.preview.night,
+        });
+    }
+
+    fn tick_preview(&mut self) {
+        if self
+            .preview_high_due
+            .is_some_and(|due| Instant::now() >= due)
+            && !matches!(self.build, BuildState::Building { .. })
+        {
+            self.preview_high_due = None;
+            self.request_preview();
+        }
+    }
+
+    fn poll_preview(&mut self) {
+        while let Ok(result) = self.raster_rx.try_recv() {
+            match result.rendered {
+                Ok(rendered) => {
+                    self.preview.pages = rendered.pages;
+                    self.preview.page = result.page.min(rendered.pages.saturating_sub(1));
+                    self.preview.image = Some(Arc::new(PreviewImage {
+                        png: Arc::new(rendered.png),
+                        width: rendered.width,
+                        height: rendered.height,
+                        page: result.page,
+                        dpi: result.dpi,
+                        night: result.night,
+                    }));
+                    self.preview.error = None;
+                    self.preview_placement = None;
+                    self.dirty = true;
+                }
+                Err(error) => {
+                    self.preview.error = Some(error);
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
+    fn present_preview(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if !kitty::available() {
+            return Ok(());
+        }
+        if !self.preview_visible() {
+            if self.preview_placement.take().is_some() {
+                kitty::delete_placement(out, PREVIEW_ID)?;
+            }
+            return Ok(());
+        }
+        let Some(image) = self.preview.image.clone() else {
+            return Ok(());
+        };
+        let rect = crate::ui::preview_rect(self);
+        if rect.width < 2 || rect.height < 2 {
+            return Ok(());
+        }
+        let placement = self.preview_geometry(&image, rect);
+        if self.preview_placement == Some(placement) {
+            return Ok(());
+        }
+        kitty::delete_placement(out, PREVIEW_ID)?;
+        if self.preview_uploaded != Some(placement.upload) {
+            kitty::delete_image(out, PREVIEW_ID)?;
+            kitty::upload(out, PREVIEW_ID, &image.png)?;
+            self.preview_uploaded = Some(placement.upload);
+        }
+        kitty::place(
+            out,
+            PREVIEW_ID,
+            placement.source,
+            placement.cells,
+            placement.at,
+        )?;
+        self.preview_placement = Some(placement);
+        Ok(())
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn preview_geometry(
+        &self,
+        image: &PreviewImage,
+        rect: ratatui::layout::Rect,
+    ) -> PreviewPlacement {
+        const CELL_WIDTH: f32 = 8.0;
+        const CELL_HEIGHT: f32 = 16.0;
+        let zoom = self.preview.zoom.max(1.0);
+        let source_width = ((image.width as f32) / zoom).round().max(1.0);
+        let source_height = ((image.height as f32) / zoom).round().max(1.0);
+        let slack_x = (image.width as f32 - source_width).max(0.0);
+        let slack_y = (image.height as f32 - source_height).max(0.0);
+        let x = (slack_x * self.preview.pan.0.clamp(0.0, 1.0)).round() as u32;
+        let y = (slack_y * self.preview.pan.1.clamp(0.0, 1.0)).round() as u32;
+        let source = (x, y, source_width as u32, source_height as u32);
+
+        let pane_width = f32::from(rect.width);
+        let pane_height = f32::from(rect.height);
+        let mut columns = pane_width;
+        let mut rows = columns * (source_height / source_width) * (CELL_WIDTH / CELL_HEIGHT);
+        if rows > pane_height {
+            rows = pane_height;
+            columns = rows * (source_width / source_height) * (CELL_HEIGHT / CELL_WIDTH);
+        }
+        let columns = columns.round().clamp(1.0, pane_width).max(1.0) as u16;
+        let rows = rows.round().clamp(1.0, pane_height).max(1.0) as u16;
+        let at_x = rect.x + (rect.width.saturating_sub(columns)) / 2;
+        let at_y = rect.y + (rect.height.saturating_sub(rows)) / 2;
+
+        PreviewPlacement {
+            upload: PreviewUpload {
+                page: image.page,
+                dpi: image.dpi,
+                night: image.night,
+                length: image.png.len(),
+            },
+            source,
+            cells: (columns, rows),
+            at: (at_x, at_y),
+        }
+    }
+
+    fn poll_title(&mut self) {
+        if let Ok(image) = self.title_rx.try_recv() {
+            self.title_image = Some(image);
+            self.dirty = true;
+        }
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn present_title(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if !kitty::available() {
+            return Ok(());
+        }
+        let Some(image) = self.title_image.clone() else {
+            return Ok(());
+        };
+        let aspect = image.width as f32 / image.height.max(1) as f32;
+        let max = f32::from(self.width.saturating_sub(2)).max(4.0);
+        let columns = (aspect * 2.0).round().clamp(4.0, max) as u16;
+        if self.title_placement == Some(columns) {
+            return Ok(());
+        }
+        kitty::delete_placement(out, TITLE_ID)?;
+        if self.title_uploaded != Some(image.png.len()) {
+            kitty::delete_image(out, TITLE_ID)?;
+            kitty::upload(out, TITLE_ID, &image.png)?;
+            self.title_uploaded = Some(image.png.len());
+        }
+        kitty::place(
+            out,
+            TITLE_ID,
+            (0, 0, image.width, image.height),
+            (columns, 1),
+            (1, 0),
+        )?;
+        self.title_placement = Some(columns);
+        Ok(())
     }
 
     fn handle_overlay_key(&mut self, key: KeyEvent) {
@@ -1341,6 +1683,48 @@ impl App {
     }
 }
 
+fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<BuildReport>) {
+    let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
+    let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
+    std::thread::Builder::new()
+        .name("muT-build".to_string())
+        .spawn(move || {
+            let mut backend: Box<dyn TexBackend> = backend(source);
+            while let Ok(request) = request_rx.recv() {
+                let report = backend.build(&request);
+                if report_tx.send(report).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok();
+    (request_tx, report_rx)
+}
+
+fn spawn_raster_worker() -> (Sender<RasterRequest>, Receiver<RasterResult>) {
+    let (raster_tx, raster_request_rx) = mpsc::channel::<RasterRequest>();
+    let (raster_result_tx, raster_rx) = mpsc::channel::<RasterResult>();
+    std::thread::Builder::new()
+        .name("muT-raster".to_string())
+        .spawn(move || {
+            while let Ok(request) = raster_request_rx.recv() {
+                let rendered =
+                    pdf::render_page(request.pdf, request.page, request.dpi, request.night);
+                let result = RasterResult {
+                    page: request.page,
+                    dpi: request.dpi,
+                    night: request.night,
+                    rendered,
+                };
+                if raster_result_tx.send(result).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok();
+    (raster_tx, raster_rx)
+}
+
 fn backend(source: TexSource) -> Box<dyn TexBackend> {
     Box::new(crate::tex::embedded::PhitexBackend::with_source(source))
 }
@@ -1828,6 +2212,7 @@ mod tests {
     #[test]
     fn a_failed_build_opens_the_problems_tab() {
         let mut app = App::with_size(None, 120, 30);
+        app.build_manual = true;
         app.apply_report(BuildReport {
             success: false,
             pdf: None,
@@ -1898,6 +2283,39 @@ mod tests {
         let mut app = App::with_config(Some(path), 120, 30, config);
         app.handle_key(key(KeyCode::Char('x')));
         assert!(app.build_due.is_none());
+    }
+
+    #[test]
+    fn shift_letters_are_inserted() {
+        let mut app = app();
+        app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
+        assert_eq!(app.buffer.text(), "A");
+    }
+
+    #[test]
+    fn preview_geometry_fits_the_page_and_crops_when_zoomed() {
+        let mut app = App::with_size(None, 120, 40);
+        let image = PreviewImage {
+            png: Arc::new(vec![0; 8]),
+            width: 800,
+            height: 1000,
+            page: 0,
+            dpi: 200,
+            night: false,
+        };
+        app.preview.image = Some(Arc::new(image));
+        let rect = ratatui::layout::Rect::new(50, 2, 40, 30);
+
+        let placed = app.preview_geometry(app.preview.image.as_ref().unwrap(), rect);
+        assert_eq!(placed.source, (0, 0, 800, 1000));
+        assert!(placed.cells.0 <= 40);
+        assert!(placed.cells.1 <= 30);
+        assert!(placed.at.0 >= rect.x && placed.at.1 >= rect.y);
+
+        app.preview.zoom = 2.0;
+        app.preview.pan = (1.0, 1.0);
+        let zoomed = app.preview_geometry(app.preview.image.as_ref().unwrap(), rect);
+        assert_eq!(zoomed.source, (400, 500, 400, 500));
     }
 
     #[test]

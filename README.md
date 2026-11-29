@@ -8,12 +8,13 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 3 of the rewrite: the build pipeline, the inspector and the embedded
-engine. PhiTeX runs in process. Its files come from Shelf, which serves TeX
-Live's files in packs, so no TeX installation is needed. A session is kept per
-document: the first build fetches and caches the packages it needs, and later
-edits rebuild in tens of milliseconds. Edits rebuild automatically after a
-short pause. Page preview arrives in phase 4.
+Phase 4 of the rewrite: the rebuild loop and the live page preview. PhiTeX
+runs in process. Its files come from Shelf, which serves TeX Live's files in
+packs, so no TeX installation is needed. Edits rebuild automatically after a
+short pause, in tens of milliseconds once the session is warm. The inspector's
+Preview tab shows the page, rendered with hayro and placed through the Kitty
+graphics protocol, with zoom and pan. The version title on the frame is
+typeset by PhiTeX and cached.
 
 ## Keys
 
@@ -31,7 +32,11 @@ short pause. Page preview arrives in phase 4.
 | `Ctrl+B` | Build the document |
 | `Ctrl+Space` | Toggle the inspector |
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
-| `Alt+1` / `Alt+2` | Inspector: problems / log |
+| `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
+| `+` / `-` / `0` | Zoom in / out / fit (preview) |
+| `n` / `p` | Next / previous page (preview) |
+| `h` `j` `k` `l` | Pan (preview, when zoomed) |
+| `i` | Invert the page (preview) |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |

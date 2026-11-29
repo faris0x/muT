@@ -15,7 +15,6 @@ use color_eyre::Result;
 use crossterm::cursor;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -28,7 +27,6 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 
 /// Owns the terminal for the lifetime of the app. Dropping it restores
 /// everything that was changed on entry.
@@ -48,14 +46,6 @@ impl TerminalGuard {
             EnableBracketedPaste,
             cursor::Hide
         )?;
-
-        if kitty::available() {
-            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
-            if execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok() {
-                KEYBOARD_ENHANCED.store(true, Ordering::SeqCst);
-            }
-        }
 
         // Some environments report no size at all, for example a bare pty.
         // A fixed viewport keeps the app usable instead of failing at startup.
@@ -95,9 +85,6 @@ pub fn restore() {
 
     let mut out = stdout();
 
-    if KEYBOARD_ENHANCED.swap(false, Ordering::SeqCst) {
-        let _ = execute!(out, PopKeyboardEnhancementFlags);
-    }
     let _ = execute!(out, DisableBracketedPaste, DisableMouseCapture);
 
     if kitty::available() {

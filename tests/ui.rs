@@ -158,3 +158,11 @@ fn inspector_shows_the_log_tail() {
     assert!(text.contains("! error line"));
     assert!(text.contains("Log"));
 }
+
+#[test]
+fn preview_tab_explains_it_has_nothing_yet() {
+    let mut app = App::with_size(None, 120, 30);
+    app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+    let text = text(&render(&app, 120, 30));
+    assert!(text.contains("No preview yet"));
+}

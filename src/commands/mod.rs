@@ -55,6 +55,7 @@ pub const FOCUS_EDITOR: &str = "view.focus_editor";
 pub const FOCUS_INSPECTOR: &str = "view.focus_inspector";
 pub const INSPECTOR_PROBLEMS: &str = "view.inspector_problems";
 pub const INSPECTOR_LOG: &str = "view.inspector_log";
+pub const INSPECTOR_PREVIEW: &str = "view.inspector_preview";
 pub const SAVE: &str = "file.save";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
@@ -148,6 +149,12 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Inspector: log",
         category: Category::View,
         keys: &[Chord::new(KeyCode::Char('2'), KeyModifiers::ALT)],
+    },
+    CommandSpec {
+        id: INSPECTOR_PREVIEW,
+        title: "Inspector: preview",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Char('3'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: REDRAW,

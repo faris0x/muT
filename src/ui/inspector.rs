@@ -21,10 +21,16 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         0 => " Problems ".to_string(),
         count => format!(" Problems {count} "),
     };
+    let preview = if app.preview.pages == 0 {
+        " Preview ".to_string()
+    } else {
+        format!(" Preview {}/{} ", app.preview.page + 1, app.preview.pages)
+    };
     let mut title = Vec::new();
     for (index, (label, tab)) in [
         (problems.as_str(), InspectorTab::Problems),
         (" Log ", InspectorTab::Log),
+        (preview.as_str(), InspectorTab::Preview),
     ]
     .into_iter()
     .enumerate()
@@ -55,11 +61,13 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     match app.inspector.tab {
         InspectorTab::Problems => render_problems(app, frame, content_area, theme),
         InspectorTab::Log => render_log(app, frame, content_area, theme),
+        InspectorTab::Preview => render_preview(app, frame, content_area, theme),
     }
 
     let hint = match app.inspector.tab {
         InspectorTab::Problems => " j/k select  Enter jump  Esc editor",
         InspectorTab::Log => " j/k scroll  Esc editor",
+        InspectorTab::Preview => " +/- zoom  n/p page  hjkl pan  i invert  Esc",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -163,6 +171,31 @@ fn render_log(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        area,
+    );
+}
+
+fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    let message = if app.preview.pdf.is_none() {
+        " No preview yet. Build with Ctrl+B."
+    } else if let Some(error) = &app.preview.error {
+        error.as_str()
+    } else if app.preview.image.is_none() {
+        " Rendering…"
+    } else {
+        ""
+    };
+    let colour = if app.preview.error.is_some() {
+        theme.err
+    } else {
+        theme.dim
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            message,
+            Style::default().fg(colour).bg(theme.bg),
+        )))
+        .style(Style::default().bg(theme.bg)),
         area,
     );
 }
