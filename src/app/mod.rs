@@ -981,7 +981,7 @@ impl App {
         let (cell_width, cell_height) = crate::term::cell_size();
         let aspect = image.width as f32 / image.height.max(1) as f32;
         let max = f32::from(self.width.saturating_sub(2)).max(4.0);
-        let columns = (aspect * (2.0 * f32::from(cell_height) / f32::from(cell_width.max(1))))
+        let columns = (aspect * (f32::from(cell_height) / f32::from(cell_width.max(1))))
             .round()
             .clamp(4.0, max) as u16;
         if self.title_placement == Some(columns) {
@@ -997,8 +997,8 @@ impl App {
             out,
             TITLE_ID,
             (0, 0, image.width, image.height),
-            (columns, 2),
-            (1, 1),
+            (columns, 1),
+            (1, 0),
         )?;
         self.title_placement = Some(columns);
         Ok(())
