@@ -8,8 +8,6 @@
 //! session is kept per document, so an edit rebuilds incrementally. The Shelf
 //! source swaps in behind the same `Host` trait later.
 
-#![cfg(feature = "phitex")]
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -19,7 +17,7 @@ use phitex_live::host::{Host, Key, Sink, Store};
 use phitex_live::session::{Job, Report, Session, Status};
 use phitex_tex::{Finder, ToolFinder, ToolSearch};
 
-use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend};
+use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
 
 const FORMATS: [Format; 8] = [
     Format::Tfm,
@@ -34,6 +32,7 @@ const FORMATS: [Format; 8] = [
 
 pub struct PhitexBackend {
     cache: PathBuf,
+    source: TexSource,
     active: Option<Active>,
 }
 
@@ -52,12 +51,21 @@ impl Default for PhitexBackend {
 
 impl PhitexBackend {
     pub fn new() -> Self {
-        Self::with_cache(crate::config::paths::cache_dir().join("phitex"))
+        Self::with_source(TexSource::default())
+    }
+
+    pub fn with_source(source: TexSource) -> Self {
+        Self::with_cache_and_source(crate::config::paths::cache_dir().join("phitex"), source)
     }
 
     pub fn with_cache(cache: PathBuf) -> Self {
+        Self::with_cache_and_source(cache, TexSource::default())
+    }
+
+    pub fn with_cache_and_source(cache: PathBuf, source: TexSource) -> Self {
         Self {
             cache,
+            source,
             active: None,
         }
     }
@@ -70,7 +78,7 @@ impl PhitexBackend {
             .is_none_or(|active| active.path != path);
 
         if recreate {
-            match make_active(path, text, &self.cache) {
+            match make_active(path, text, &self.cache, self.source) {
                 Ok(active) => self.active = Some(active),
                 Err(error) => return BuildReport::error(error),
             }
@@ -94,12 +102,7 @@ impl TexBackend for PhitexBackend {
     }
 }
 
-/// A build with a fresh session. Used by the tests.
-pub fn build_once(path: &Path, text: &str, cache: &Path) -> BuildReport {
-    PhitexBackend::with_cache(cache.to_path_buf()).report(path, text)
-}
-
-fn make_active(path: &Path, text: &str, cache: &Path) -> Result<Active, String> {
+fn make_active(path: &Path, text: &str, cache: &Path, source: TexSource) -> Result<Active, String> {
     let engine = phitex_live::tex::engine("pdflatex")?;
     let stem = path
         .file_stem()
@@ -136,7 +139,10 @@ fn make_active(path: &Path, text: &str, cache: &Path) -> Result<Active, String> 
     };
 
     let document_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let host = Arc::new(Machine::new(document_dir)?) as Arc<dyn Host>;
+    let host: Arc<dyn Host> = match source {
+        TexSource::Shelf => Arc::new(super::shelf_source::ShelfMachine::new(document_dir, cache)?),
+        TexSource::TexLive => Arc::new(Machine::new(document_dir)?),
+    };
     let store = Arc::new(FileStore::new(cache.join("store"))) as Arc<dyn Store>;
     let sink = Arc::new(BuildSink::new(out_dir.clone())) as Arc<dyn Sink>;
     let status = Arc::new(Status::default());

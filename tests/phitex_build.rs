@@ -1,20 +1,19 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-#![cfg(feature = "phitex")]
-
 use std::path::PathBuf;
 
 use mu_t::tex::embedded::PhitexBackend;
-use mu_t::tex::{BuildRequest, TexBackend};
+use mu_t::tex::{BuildRequest, TexBackend, TexSource};
 
 #[test]
+#[ignore = "needs TeX Live; the Shelf path is the default"]
 fn embedded_builds_and_rebuilds_incrementally() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
     let text = std::fs::read_to_string(&path).expect("the fixture");
     let cache = mu_t::config::paths::cache_dir().join("phitex-test");
 
-    let mut backend = PhitexBackend::with_cache(cache);
+    let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::TexLive);
 
     let first = backend.build(&BuildRequest {
         path: path.clone(),
@@ -49,4 +48,65 @@ fn embedded_builds_and_rebuilds_incrementally() {
 
     let after = std::fs::read(second.pdf.expect("a PDF")).expect("the PDF");
     assert_ne!(before, after, "the edit did not reach the PDF");
+}
+
+#[test]
+#[ignore = "needs network on the first run"]
+fn shelf_builds_without_texlive() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+    let text = std::fs::read_to_string(&path).expect("the fixture");
+    let cache = mu_t::config::paths::cache_dir().join("phitex-shelf-test");
+
+    let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
+    let report = backend.build(&BuildRequest {
+        path: path.clone(),
+        text: text.clone(),
+    });
+    eprintln!(
+        "shelf: success={} elapsed={:?} pdf={:?}",
+        report.success, report.elapsed, report.pdf
+    );
+    for problem in &report.problems {
+        eprintln!(
+            "{:?} line {}: {}",
+            problem.severity,
+            problem.line + 1,
+            problem.message
+        );
+    }
+    assert!(report.success, "the Shelf build failed");
+
+    let edited = text.replace(
+        "Incremental Typesetting for the Terminal",
+        "Incremental Typesetting from Shelf",
+    );
+    let second = backend.build(&BuildRequest { path, text: edited });
+    eprintln!(
+        "shelf edit: success={} elapsed={:?}",
+        second.success, second.elapsed
+    );
+    assert!(second.success, "the Shelf edit failed");
+}
+
+#[test]
+#[ignore = "needs network on the first run"]
+fn shelf_reports_the_error_line() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/broken.tex");
+    let text = std::fs::read_to_string(&path).expect("the fixture");
+    let cache = mu_t::config::paths::cache_dir().join("phitex-shelf-test");
+
+    let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
+    let report = backend.build(&BuildRequest { path, text });
+    eprintln!(
+        "shelf error: success={} problems={:?}",
+        report.success,
+        report.problems.len()
+    );
+    assert!(!report.success);
+    let error = report
+        .problems
+        .iter()
+        .find(|problem| problem.severity == mu_t::tex::Severity::Error)
+        .expect("an error");
+    assert_eq!(error.line, 6, "\\undefinedcommand is on line 7");
 }

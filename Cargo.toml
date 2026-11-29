@@ -1,6 +1,6 @@
 [package]
 name = "mu_t"
-version = "2.0.0-alpha.3"
+version = "2.0.0-alpha.4"
 edition = "2021"
 rust-version = "1.90"
 description = "A terminal LaTeX studio (muT)"
@@ -32,13 +32,13 @@ unicode-width = "0.2"
 
 # LaTeX engine, wired up in phase 3. Pinned to a reviewed revision because the
 # upstream crates are not published and the API is still alpha.
-phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4", optional = true }
-phitex-kpse = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4", optional = true }
-phitex-tex = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4", optional = true }
+phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
+phitex-kpse = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
+phitex-tex = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
+phitex-shelf = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
+serde_json = "1"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
-[features]
-default = []
-phitex = ["dep:phitex-live", "dep:phitex-kpse", "dep:phitex-tex"]
 
 [dev-dependencies]
 pretty_assertions = "1"

@@ -8,13 +8,12 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 3 of the rewrite, in progress: the build pipeline, the inspector and the
-embedded engine. PhiTeX runs in process behind the `phitex` feature, with
-kpathsea as the file source for now, so it needs TeX Live on the machine. A
-session is kept per document: the first build takes a few seconds while the
-LaTeX format is cached, and later edits rebuild in well under a second. Edits
-rebuild automatically after a short pause. The Shelf file source, which removes
-the TeX Live requirement, is the next step. Preview arrives after that.
+Phase 3 of the rewrite: the build pipeline, the inspector and the embedded
+engine. PhiTeX runs in process. Its files come from Shelf, which serves TeX
+Live's files in packs, so no TeX installation is needed. A session is kept per
+document: the first build fetches and caches the packages it needs, and later
+edits rebuild in tens of milliseconds. Edits rebuild automatically after a
+short pause. Page preview arrives in phase 4.
 
 ## Keys
 
@@ -58,8 +57,11 @@ tab_width = 4
 scrolloff = 4
 
 [build]
-auto = true                 # rebuild after a pause, with the embedded engine
+auto = true                 # rebuild after a pause
 delay_ms = 250
+
+[tex]
+files = "shelf"             # shelf: no TeX install | texlive: kpathsea
 
 [keys]
 # Any command id can gain a key. Defaults stay bound.
@@ -84,7 +86,7 @@ that cannot be parsed, is reported in the log instead of failing silently.
 ## Build and run
 
 ```bash
-cargo build --release --features phitex
+cargo build --release
 ./target/release/muT
 ```
 
@@ -99,7 +101,8 @@ cargo test
 
 - A terminal with the Kitty graphics protocol. Kitty is the supported terminal.
 - Rust 1.90 or newer to build.
-- No TeX installation is required at runtime once the embedded engine lands.
+- No TeX installation. The first build of a document fetches its packages from
+  Shelf and caches them; later builds work offline.
 
 `git` is optional and only used by the git integration.
 

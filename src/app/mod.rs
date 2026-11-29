@@ -20,7 +20,7 @@ use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
-use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend};
+use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
 use crate::ui;
 use crate::ui::card;
 use crate::ui::syntax::SyntaxCache;
@@ -175,12 +175,16 @@ impl App {
         let theme = theme::by_name(&config.theme.name);
         let syntax = SyntaxCache::new(&config.theme.name);
 
+        let source = match config.tex.files.as_str() {
+            "texlive" => TexSource::TexLive,
+            _ => TexSource::Shelf,
+        };
         let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
         let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
         std::thread::Builder::new()
             .name("muT-build".to_string())
             .spawn(move || {
-                let mut backend: Box<dyn TexBackend> = backend();
+                let mut backend: Box<dyn TexBackend> = backend(source);
                 while let Ok(request) = request_rx.recv() {
                     let report = backend.build(&request);
                     if report_tx.send(report).is_err() {
@@ -535,13 +539,6 @@ impl App {
             }
             return;
         };
-        #[cfg(not(feature = "phitex"))]
-        if self.buffer.modified() {
-            self.save();
-            if self.buffer.modified() {
-                return;
-            }
-        }
 
         let text = self.buffer.text();
         let Some(tx) = &self.build_tx else {
@@ -564,7 +561,7 @@ impl App {
     }
 
     fn schedule_build(&mut self) {
-        if !self.config.build.auto || !cfg!(feature = "phitex") {
+        if !self.config.build.auto {
             return;
         }
         if self.buffer.path().is_none() {
@@ -1344,15 +1341,8 @@ impl App {
     }
 }
 
-fn backend() -> Box<dyn TexBackend> {
-    #[cfg(feature = "phitex")]
-    {
-        Box::new(crate::tex::embedded::PhitexBackend::new())
-    }
-    #[cfg(not(feature = "phitex"))]
-    {
-        Box::new(crate::tex::PdflatexBackend)
-    }
+fn backend(source: TexSource) -> Box<dyn TexBackend> {
+    Box::new(crate::tex::embedded::PhitexBackend::with_source(source))
 }
 
 fn is_global(id: &str) -> bool {
@@ -1887,7 +1877,6 @@ mod tests {
         assert_eq!(app.inspector.log_scroll, 0);
     }
 
-    #[cfg(feature = "phitex")]
     #[test]
     fn typing_schedules_an_automatic_build() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
@@ -1896,7 +1885,6 @@ mod tests {
         assert!(app.build_due.is_some());
     }
 
-    #[cfg(feature = "phitex")]
     #[test]
     fn auto_build_can_be_disabled() {
         let config: Config = toml::from_str(
