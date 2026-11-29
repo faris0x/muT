@@ -41,6 +41,9 @@ pub struct CommandSpec {
 
 pub const QUIT: &str = "app.quit";
 pub const REDRAW: &str = "app.redraw";
+pub const SAVE: &str = "file.save";
+pub const UNDO: &str = "edit.undo";
+pub const REDO: &str = "edit.redo";
 
 pub static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
@@ -48,6 +51,24 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Quit",
         category: Category::App,
         keys: &[Chord::new(KeyCode::Char('q'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: SAVE,
+        title: "Save",
+        category: Category::File,
+        keys: &[Chord::new(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: UNDO,
+        title: "Undo",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('z'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: REDO,
+        title: "Redo",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('y'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
         id: REDRAW,

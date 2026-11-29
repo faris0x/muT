@@ -157,6 +157,24 @@ impl Buffer {
         self.line_start_char(line) + col.min(self.line_char_len(line))
     }
 
+    pub fn line_of_char(&self, char_idx: usize) -> usize {
+        let char_idx = char_idx.min(self.len_chars());
+        let byte = self.rope.char_to_byte_idx(char_idx);
+        self.rope.byte_to_line_idx(byte, LT)
+    }
+
+    pub fn col_of_char(&self, char_idx: usize) -> usize {
+        char_idx - self.line_start_char(self.line_of_char(char_idx))
+    }
+
+    pub fn char_at(&self, char_idx: usize) -> Option<char> {
+        if char_idx >= self.len_chars() {
+            return None;
+        }
+        let byte = self.rope.char_to_byte_idx(char_idx);
+        Some(self.rope.char(byte))
+    }
+
     /// Text between two character indices.
     pub fn text_range(&self, start: usize, end: usize) -> String {
         let start = start.min(self.len_chars());
