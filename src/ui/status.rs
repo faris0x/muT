@@ -24,6 +24,22 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
     let base = Style::default().bg(theme.border);
 
+    if let Some(prompt) = app.prompt() {
+        render_prompt(prompt, frame, left_area, theme);
+    } else {
+        render_normal(app, frame, left_area, theme);
+    }
+
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(right, base.fg(theme.dim))))
+            .style(base)
+            .right_aligned(),
+        right_area,
+    );
+}
+
+fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    let base = Style::default().bg(theme.border);
     let mut spans = vec![
         Span::styled(
             " NORMAL ",
@@ -53,11 +69,25 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         spans.push(Span::styled(format!(" {message} "), base.fg(theme.dim)));
     }
 
-    frame.render_widget(Paragraph::new(Line::from(spans)).style(base), left_area);
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(base), area);
+}
+
+fn render_prompt(prompt: &crate::app::Prompt, frame: &mut Frame, area: Rect, theme: &Theme) {
+    let text = format!(" {}{}", prompt.label, prompt.input);
+    let width = u16::try_from(text.chars().count()).unwrap_or(u16::MAX);
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(right, base.fg(theme.dim))))
-            .style(base)
-            .right_aligned(),
-        right_area,
+        Paragraph::new(Line::from(Span::styled(
+            text,
+            Style::default()
+                .fg(theme.accent)
+                .bg(theme.border)
+                .add_modifier(Modifier::BOLD),
+        )))
+        .style(Style::default().bg(theme.border)),
+        area,
     );
+    frame.set_cursor_position((
+        (area.x + width).min(area.x + area.width.saturating_sub(1)),
+        area.y,
+    ));
 }

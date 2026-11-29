@@ -8,10 +8,33 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 0 of the rewrite: repository foundation, terminal lifecycle, logging,
-signal handling and the command registry. The editor, inspector and the
-embedded typesetting engine arrive in later phases. The design is driven by a
-written plan kept with the project notes.
+Phase 1 of the rewrite: the document core. You can open a file, navigate it,
+edit it, select, copy, cut and paste, find and replace, undo and redo, and save.
+Syntax colouring, the palette, the inspector and the embedded engine arrive in
+later phases.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Ctrl+S` | Save |
+| `Ctrl+Q` | Quit |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+A` | Select all |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+| `Ctrl+F` | Find |
+| `Ctrl+R` | Replace all |
+| Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
+| `Shift` with movement | Extend selection |
+| `Enter` | New line, keeping the indentation |
+| `Tab` | Four spaces |
+| `Esc` | Clear the selection or close a prompt |
+
+The editor opens any UTF-8 file. The `testdata/paper` document is a good
+fixture, including Arabic and wide characters in `testdata/arabic`.
+
+Build output and logs are ignored by git. The TUI log is at
+`$XDG_CACHE_HOME/muT/muT.log`.
 
 ## Design
 

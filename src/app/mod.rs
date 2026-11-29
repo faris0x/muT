@@ -4,6 +4,7 @@
 //! Application shell: state, event loop and key dispatch.
 
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
@@ -13,6 +14,7 @@ use crate::commands;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
 use crate::doc::history::{Edit, Group, History, Transaction};
+use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
@@ -21,6 +23,21 @@ use crate::ui;
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const MESSAGE_TIME: Duration = Duration::from_secs(5);
 pub const TAB_WIDTH: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptAction {
+    Find,
+    ReplaceQuery,
+    ReplaceWhole,
+}
+
+#[derive(Debug, Clone)]
+pub struct Prompt {
+    pub label: &'static str,
+    pub input: String,
+    pub action: PromptAction,
+    pub query: String,
+}
 
 pub struct App {
     pub running: bool,
@@ -32,8 +49,11 @@ pub struct App {
     pub history: History,
     pub width: u16,
     pub height: u16,
+    anchor: Option<Cursor>,
     goal: Option<usize>,
     message: Option<(String, Instant)>,
+    clipboard: String,
+    prompt: Option<Prompt>,
 }
 
 impl App {
@@ -76,8 +96,11 @@ impl App {
             history: History::new(),
             width,
             height,
+            anchor: None,
             goal: None,
             message,
+            clipboard: String::new(),
+            prompt: None,
         };
         app.history.mark_saved();
         app.rebuild_wrap();
@@ -121,6 +144,18 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.prompt.is_some() {
+            if let Some(spec) = commands::lookup(key) {
+                if spec.id == commands::QUIT {
+                    self.running = false;
+                }
+            } else {
+                self.handle_prompt_key(key);
+            }
+            self.dirty = true;
+            return;
+        }
+
         if let Some(spec) = commands::lookup(key) {
             tracing::debug!(command = spec.id, "dispatch");
             match spec.id {
@@ -129,6 +164,12 @@ impl App {
                 commands::SAVE => self.save(),
                 commands::UNDO => self.undo(),
                 commands::REDO => self.redo(),
+                commands::SELECT_ALL => self.select_all(),
+                commands::COPY => self.copy(),
+                commands::CUT => self.cut(),
+                commands::PASTE => self.paste(),
+                commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
+                commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
                 _ => {}
             }
             self.dirty = true;
@@ -139,7 +180,12 @@ impl App {
             return;
         }
 
+        let select = key.modifiers.contains(KeyModifiers::SHIFT);
+
         match key.code {
+            KeyCode::Esc => {
+                self.clear_selection();
+            }
             KeyCode::Char(ch) => self.insert_text(&ch.to_string(), Group::Typing),
             KeyCode::Enter => {
                 let indent = self.current_indent();
@@ -148,37 +194,225 @@ impl App {
             KeyCode::Tab => self.insert_text("    ", Group::Insert),
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete(),
-            KeyCode::Up => self.move_rows(1, true),
-            KeyCode::Down => self.move_rows(1, false),
-            KeyCode::Left => {
-                self.cursor.move_left(&self.buffer);
-                self.goal = None;
-            }
-            KeyCode::Right => {
-                self.cursor.move_right(&self.buffer);
-                self.goal = None;
-            }
-            KeyCode::Home => {
-                self.cursor.move_home();
-                self.goal = None;
-            }
-            KeyCode::End => {
-                self.cursor.move_end(&self.buffer);
-                self.goal = None;
-            }
+            KeyCode::Up => self.move_rows(1, true, select),
+            KeyCode::Down => self.move_rows(1, false, select),
+            KeyCode::Left => self.move_left(select),
+            KeyCode::Right => self.move_right(select),
+            KeyCode::Home => self.move_home(select),
+            KeyCode::End => self.move_end(select),
             KeyCode::PageUp => {
                 let rows = self.page_rows();
-                self.move_rows(rows, true);
+                self.move_rows(rows, true, select);
             }
             KeyCode::PageDown => {
                 let rows = self.page_rows();
-                self.move_rows(rows, false);
+                self.move_rows(rows, false, select);
             }
             _ => {}
         }
 
         self.ensure_visible();
         self.dirty = true;
+    }
+
+    fn handle_prompt_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Enter => self.finish_prompt(),
+            KeyCode::Backspace => {
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.input.pop();
+                }
+            }
+            KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.input.clear();
+                }
+            }
+            KeyCode::Char(ch)
+                if key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT =>
+            {
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.input.push(ch);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_prompt(&mut self, action: PromptAction, label: &'static str) {
+        self.prompt = Some(Prompt {
+            label,
+            input: String::new(),
+            action,
+            query: String::new(),
+        });
+    }
+
+    fn finish_prompt(&mut self) {
+        let Some(prompt) = self.prompt.take() else {
+            return;
+        };
+        match prompt.action {
+            PromptAction::Find => self.find_next(&prompt.input),
+            PromptAction::ReplaceQuery => {
+                if prompt.input.is_empty() {
+                    self.set_message("No search term");
+                    return;
+                }
+                self.prompt = Some(Prompt {
+                    label: "Replace with: ",
+                    input: String::new(),
+                    action: PromptAction::ReplaceWhole,
+                    query: prompt.input,
+                });
+            }
+            PromptAction::ReplaceWhole => {
+                let count = self.replace_all(&prompt.query, &prompt.input);
+                if count == 0 {
+                    self.set_message("Not found");
+                } else {
+                    self.set_message(format!("Replaced {count}"));
+                }
+            }
+        }
+    }
+
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        let start = self.buffer.char_index(anchor.line, anchor.col);
+        let end = self.buffer.char_index(self.cursor.line, self.cursor.col);
+        if start == end {
+            None
+        } else {
+            Some((start.min(end), start.max(end)))
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection_range()
+            .map(|(start, end)| self.buffer.text_range(start, end))
+    }
+
+    fn begin_selection(&mut self) {
+        if self.anchor.is_none() {
+            self.anchor = Some(self.cursor);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.anchor = None;
+    }
+
+    fn select_all(&mut self) {
+        self.anchor = Some(Cursor { line: 0, col: 0 });
+        self.cursor.move_to_end(&self.buffer);
+        self.goal = None;
+        self.set_message("Selected all");
+    }
+
+    fn copy(&mut self) {
+        let text = self
+            .selected_text()
+            .unwrap_or_else(|| self.buffer.line_str(self.cursor.line));
+        if text.is_empty() {
+            self.set_message("Nothing to copy");
+            return;
+        }
+        self.clipboard.clone_from(&text);
+        system_copy(&text);
+        self.set_message("Copied");
+    }
+
+    fn cut(&mut self) {
+        let before = self.cursor;
+        let (start, end) = if let Some(range) = self.selection_range() {
+            range
+        } else {
+            let line = self.cursor.line;
+            let start = self.buffer.line_start_char(line);
+            let end = if line + 1 < self.buffer.line_count() {
+                self.buffer.line_start_char(line + 1)
+            } else {
+                self.buffer.len_chars()
+            };
+            (start, end)
+        };
+
+        if start >= end {
+            self.set_message("Nothing to cut");
+            return;
+        }
+
+        let removed = self.buffer.text_range(start, end);
+        self.clipboard.clone_from(&removed);
+        system_copy(&removed);
+        self.buffer.remove(start, end);
+
+        let after = self.cursor_at_char(start);
+        self.cursor = after;
+        self.anchor = None;
+        self.goal = None;
+        self.record(start, removed, String::new(), before, after, Group::Other);
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.set_message("Cut");
+    }
+
+    fn paste(&mut self) {
+        let text = system_paste()
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| self.clipboard.clone());
+        if text.is_empty() {
+            self.set_message("Nothing to paste");
+            return;
+        }
+        self.clipboard.clone_from(&text);
+        self.insert_text(&text, Group::Insert);
+        self.set_message("Pasted");
+    }
+
+    fn find_next(&mut self, query: &str) {
+        let text = self.buffer.text();
+        let from = self.cursor.char_index(&self.buffer);
+        let Some(found) = search::find_from(&text, query, from) else {
+            self.set_message("Not found");
+            return;
+        };
+        let anchor = self.cursor_at_char(found);
+        let cursor = self.cursor_at_char(found + query.chars().count());
+        self.anchor = Some(anchor);
+        self.cursor = cursor;
+        self.goal = None;
+        self.ensure_visible();
+        self.set_message(format!("Found \"{query}\""));
+    }
+
+    fn replace_all(&mut self, query: &str, replacement: &str) -> usize {
+        if query.is_empty() {
+            return 0;
+        }
+        let old = self.buffer.text();
+        let (new, count) = search::replace_all(&old, query, replacement);
+        if count == 0 {
+            return 0;
+        }
+
+        let before = self.cursor;
+        let total = self.buffer.len_chars();
+        self.buffer.remove(0, total);
+        self.buffer.insert(0, &new);
+        let after = self.cursor_at_char(0);
+        self.cursor = after;
+        self.anchor = None;
+        self.record(0, old, new, before, after, Group::Other);
+        self.rebuild_wrap();
+        self.ensure_visible();
+        count
     }
 
     fn page_rows(&self) -> usize {
@@ -219,17 +453,45 @@ impl App {
             return;
         }
         let before = self.cursor;
-        let at = self.cursor.char_index(&self.buffer);
+        let (at, removed) = if let Some((start, end)) = self.selection_range() {
+            let removed = self.buffer.text_range(start, end);
+            self.buffer.remove(start, end);
+            (start, removed)
+        } else {
+            (self.cursor.char_index(&self.buffer), String::new())
+        };
+
         self.buffer.insert(at, text);
         let after = self.cursor_at_char(at + text.chars().count());
         self.cursor = after;
-        self.record(at, String::new(), text.to_string(), before, after, group);
+        self.anchor = None;
+        self.record(at, removed, text.to_string(), before, after, group);
         self.goal = None;
         self.ensure_visible();
         self.dirty = true;
     }
 
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection_range() else {
+            return false;
+        };
+        let before = self.cursor;
+        let removed = self.buffer.text_range(start, end);
+        self.buffer.remove(start, end);
+        let after = self.cursor_at_char(start);
+        self.cursor = after;
+        self.anchor = None;
+        self.record(start, removed, String::new(), before, after, Group::Other);
+        self.goal = None;
+        self.ensure_visible();
+        self.dirty = true;
+        true
+    }
+
     fn backspace(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let before = self.cursor;
         let (at, removed, after) = if self.cursor.col > 0 {
             let line = self.buffer.line_str(self.cursor.line);
@@ -269,6 +531,9 @@ impl App {
     }
 
     fn delete(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let line_length = self.buffer.line_char_len(self.cursor.line);
         let (at, removed) = if self.cursor.col < line_length {
             let line = self.buffer.line_str(self.cursor.line);
@@ -319,6 +584,7 @@ impl App {
         match self.history.undo(&mut self.buffer) {
             Some(cursor) => {
                 self.cursor = cursor;
+                self.anchor = None;
                 self.buffer.set_modified(self.history.is_modified());
                 self.rebuild_wrap();
                 self.ensure_visible();
@@ -333,6 +599,7 @@ impl App {
         match self.history.redo(&mut self.buffer) {
             Some(cursor) => {
                 self.cursor = cursor;
+                self.anchor = None;
                 self.buffer.set_modified(self.history.is_modified());
                 self.rebuild_wrap();
                 self.ensure_visible();
@@ -343,7 +610,56 @@ impl App {
         self.dirty = true;
     }
 
-    fn move_rows(&mut self, rows: usize, up: bool) {
+    fn move_left(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_left(&self.buffer);
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn move_right(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_right(&self.buffer);
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn move_home(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_home();
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn move_end(&mut self, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
+        self.cursor.move_end(&self.buffer);
+        self.goal = None;
+        self.ensure_visible();
+    }
+
+    fn move_rows(&mut self, rows: usize, up: bool, select: bool) {
+        if select {
+            self.begin_selection();
+        } else {
+            self.clear_selection();
+        }
         self.ensure_wrap();
         let (row, visual) = self.wrap.cursor_at(&self.buffer, self.cursor);
         let goal = self.goal.unwrap_or(visual);
@@ -360,12 +676,10 @@ impl App {
         self.ensure_visible();
     }
 
-    /// Number of character columns available to text.
     pub fn text_width(&self) -> usize {
         usize::from(self.width.saturating_sub(self.gutter_width())).max(1)
     }
 
-    /// Number of rows the editor can show, with the status line removed.
     pub fn editor_rows(&self) -> usize {
         usize::from(self.height.saturating_sub(1)).max(1)
     }
@@ -430,6 +744,55 @@ impl App {
     }
 }
 
+fn system_copy(text: &str) {
+    use std::io::Write as _;
+    let backends: [(&str, &[&str]); 3] =
+        [("wl-copy", &[]), ("xclip", &["-sel", "c"]), ("pbcopy", &[])];
+    for (program, args) in backends {
+        let Ok(mut child) = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+        return;
+    }
+}
+
+fn system_paste() -> Option<String> {
+    let backends: [(&str, &[&str]); 3] = [
+        ("wl-paste", &[]),
+        ("xclip", &["-sel", "c", "-o"]),
+        ("pbpaste", &[]),
+    ];
+    for (program, args) in backends {
+        let Ok(output) = Command::new(program)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        if let Ok(text) = String::from_utf8(output.stdout) {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,17 +806,25 @@ mod tests {
         App::with_size(Some(path), 100, 30)
     }
 
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(ch: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+
     #[test]
     fn ctrl_q_stops_the_app() {
         let mut app = app();
-        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        app.handle_key(ctrl('q'));
         assert!(!app.running);
     }
 
     #[test]
     fn unbound_keys_leave_the_app_running() {
         let mut app = app();
-        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Char('x')));
         assert!(app.running);
     }
 
@@ -461,7 +832,7 @@ mod tests {
     fn redraw_marks_the_frame_dirty() {
         let mut app = app();
         app.dirty = false;
-        app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        app.handle_key(ctrl('l'));
         assert!(app.dirty);
     }
 
@@ -479,10 +850,10 @@ mod tests {
         app.buffer = Buffer::from_text("alpha beta\nab\ngamma delta");
         app.rebuild_wrap();
         app.cursor.col = 10;
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Down));
         assert_eq!(app.cursor.line, 1);
         assert_eq!(app.cursor.col, 2);
-        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Down));
         assert_eq!(app.cursor.line, 2);
         assert_eq!(app.cursor.col, 10);
     }
@@ -493,8 +864,8 @@ mod tests {
         app.buffer = Buffer::from_text("one");
         app.rebuild_wrap();
         for _ in 0..10 {
-            app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-            app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+            app.handle_key(key(KeyCode::Down));
+            app.handle_key(key(KeyCode::Right));
         }
         assert_eq!(app.cursor.line, 0);
         assert_eq!(app.cursor.col, 3);
@@ -505,9 +876,9 @@ mod tests {
         let mut app = app();
         app.buffer = Buffer::from_text("سلام");
         app.rebuild_wrap();
-        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Right));
         assert_eq!(app.cursor.col, 1);
-        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::End));
         assert_eq!(app.cursor.col, 4);
     }
 
@@ -521,7 +892,7 @@ mod tests {
     fn typing_inserts_and_moves_the_cursor() {
         let mut app = app();
         for ch in "hello".chars() {
-            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.handle_key(key(KeyCode::Char(ch)));
         }
         assert_eq!(app.buffer.text(), "hello");
         assert_eq!(app.cursor.col, 5);
@@ -533,7 +904,7 @@ mod tests {
         app.buffer = Buffer::from_text("سلام");
         app.cursor = Cursor { line: 0, col: 4 };
         app.rebuild_wrap();
-        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Backspace));
         assert_eq!(app.buffer.text(), "سلا");
         assert_eq!(app.cursor.col, 3);
     }
@@ -544,7 +915,7 @@ mod tests {
         app.buffer = Buffer::from_text("  x");
         app.cursor = Cursor { line: 0, col: 3 };
         app.rebuild_wrap();
-        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.buffer.text(), "  x\n  ");
         assert_eq!(app.cursor, Cursor { line: 1, col: 2 });
     }
@@ -553,15 +924,15 @@ mod tests {
     fn undo_and_redo_restore_text_and_cursor() {
         let mut app = app();
         for ch in "ab".chars() {
-            app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            app.handle_key(key(KeyCode::Char(ch)));
         }
         assert_eq!(app.buffer.text(), "ab");
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        app.handle_key(ctrl('z'));
         assert_eq!(app.buffer.text(), "");
         assert_eq!(app.cursor, Cursor::new());
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        app.handle_key(ctrl('y'));
         assert_eq!(app.buffer.text(), "ab");
         assert_eq!(app.cursor.col, 2);
     }
@@ -574,9 +945,9 @@ mod tests {
         std::fs::write(&path, "abc").unwrap();
 
         let mut app = App::with_size(Some(path.clone()), 80, 24);
-        app.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
-        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        app.handle_key(key(KeyCode::End));
+        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(ctrl('s'));
 
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "abcd");
         assert!(!app.buffer.modified());
@@ -591,7 +962,7 @@ mod tests {
         app.buffer = Buffer::from_text("one\ntwo");
         app.cursor = Cursor { line: 0, col: 3 };
         app.rebuild_wrap();
-        app.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Delete));
         assert_eq!(app.buffer.text(), "onetwo");
         assert_eq!(app.cursor.line, 0);
     }
@@ -602,8 +973,123 @@ mod tests {
         app.buffer = Buffer::from_text("one\ntwo");
         app.cursor = Cursor { line: 1, col: 0 };
         app.rebuild_wrap();
-        app.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        app.handle_key(key(KeyCode::Backspace));
         assert_eq!(app.buffer.text(), "onetwo");
         assert_eq!(app.cursor, Cursor { line: 0, col: 3 });
+    }
+
+    #[test]
+    fn shift_extends_a_selection() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("alpha beta");
+        app.rebuild_wrap();
+        for _ in 0..5 {
+            app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        }
+        assert_eq!(app.selected_text().as_deref(), Some("alpha"));
+        assert_eq!(app.cursor.col, 5);
+        assert_eq!(app.selection_range(), Some((0, 5)));
+    }
+
+    #[test]
+    fn typing_replaces_the_selection() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("alpha beta");
+        app.rebuild_wrap();
+        for _ in 0..5 {
+            app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        }
+        app.handle_key(key(KeyCode::Char('x')));
+        assert_eq!(app.buffer.text(), "x beta");
+        assert!(app.selection_range().is_none());
+        assert_eq!(app.cursor.col, 1);
+    }
+
+    #[test]
+    fn backspace_deletes_the_selection_as_one_step() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("alpha beta");
+        app.rebuild_wrap();
+        for _ in 0..5 {
+            app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        }
+        app.handle_key(key(KeyCode::Backspace));
+        assert_eq!(app.buffer.text(), " beta");
+        app.handle_key(ctrl('z'));
+        assert_eq!(app.buffer.text(), "alpha beta");
+    }
+
+    #[test]
+    fn select_all_covers_the_whole_document() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("one\ntwo");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('a'));
+        assert_eq!(app.selected_text().as_deref(), Some("one\ntwo"));
+    }
+
+    #[test]
+    fn find_selects_the_next_match() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("alpha beta alpha");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('f'));
+        for ch in "beta".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.selected_text().as_deref(), Some("beta"));
+        assert_eq!(app.selection_range(), Some((6, 10)));
+        assert!(app.prompt().is_none());
+    }
+
+    #[test]
+    fn find_wraps_and_reports_a_miss() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("alpha beta alpha");
+        app.cursor = Cursor { line: 0, col: 14 };
+        app.rebuild_wrap();
+        app.handle_key(ctrl('f'));
+        for ch in "alpha".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.selection_range(), Some((0, 5)));
+
+        app.handle_key(ctrl('f'));
+        for ch in "zzz".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.message(), Some("Not found"));
+    }
+
+    #[test]
+    fn replace_all_is_one_undo_step() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("foo bar foo");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('r'));
+        for ch in "foo".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        for ch in "qux".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.buffer.text(), "qux bar qux");
+
+        app.handle_key(ctrl('z'));
+        assert_eq!(app.buffer.text(), "foo bar foo");
+    }
+
+    #[test]
+    fn escape_closes_the_prompt() {
+        let mut app = app();
+        app.handle_key(ctrl('f'));
+        assert!(app.prompt().is_some());
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.prompt().is_none());
     }
 }

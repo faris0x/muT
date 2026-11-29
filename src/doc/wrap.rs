@@ -115,30 +115,23 @@ impl WrapMap {
         let (line, index) = self.line_of_row(row);
         let span = self.rows[line][index];
         let text = buffer.line_str(line);
-        let chars: Vec<char> = text.chars().collect();
+        let clusters = text::graphemes(&text);
         let mut width = 0;
         let mut col = span.start;
 
-        for (i, ch) in chars
+        for cluster in clusters
             .iter()
-            .enumerate()
-            .skip(span.start)
-            .take(span.end.min(chars.len()).saturating_sub(span.start))
+            .filter(|cluster| cluster.start >= span.start && cluster.end <= span.end)
         {
-            if width >= visual_col {
-                col = i;
-                break;
-            }
-            let cell = text::char_width(*ch, width, self.tab_width);
+            let cell = text::grapheme_cells(cluster, width, self.tab_width);
             if width + cell > visual_col {
-                col = i;
                 break;
             }
             width += cell;
-            col = i + 1;
+            col = cluster.end;
         }
 
-        (line, col.min(chars.len()))
+        (line, col.min(text.chars().count()))
     }
 
     /// The text of one visual row, with tabs expanded.
@@ -158,19 +151,18 @@ impl WrapMap {
 }
 
 fn wrap_line(text: &str, width: usize, tab_width: usize) -> Vec<Row> {
-    let chars: Vec<char> = text.chars().collect();
-    let len = chars.len();
-    if len == 0 {
+    let clusters = text::graphemes(text);
+    if clusters.is_empty() {
         return vec![Row { start: 0, end: 0 }];
     }
 
     let mut rows = Vec::new();
     let mut start = 0;
-    while start < len {
+    while start < clusters.len() {
         let mut cells = 0;
         let mut end = start;
-        while end < len {
-            let cell = text::char_width(chars[end], cells, tab_width);
+        while end < clusters.len() {
+            let cell = text::grapheme_cells(&clusters[end], cells, tab_width);
             if cells + cell > width {
                 break;
             }
@@ -178,13 +170,13 @@ fn wrap_line(text: &str, width: usize, tab_width: usize) -> Vec<Row> {
             end += 1;
         }
         if end == start {
-            // A single character wider than the panel still needs a row.
+            // A single cluster wider than the panel still needs a row.
             end = start + 1;
         }
-        if end < len {
+        if end < clusters.len() {
             let mut brk = end;
             for j in (start..end).rev() {
-                if chars[j].is_whitespace() {
+                if clusters[j].space {
                     // Ignore a break point that would waste most of the row,
                     // which happens in the middle of a long word.
                     if j > start && j + 1 - start >= width / 2 {
@@ -195,7 +187,10 @@ fn wrap_line(text: &str, width: usize, tab_width: usize) -> Vec<Row> {
             }
             end = brk;
         }
-        rows.push(Row { start, end });
+        rows.push(Row {
+            start: clusters[start].start,
+            end: clusters[end - 1].end,
+        });
         start = end;
     }
     rows

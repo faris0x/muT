@@ -44,6 +44,12 @@ pub const REDRAW: &str = "app.redraw";
 pub const SAVE: &str = "file.save";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
+pub const SELECT_ALL: &str = "edit.select_all";
+pub const COPY: &str = "edit.copy";
+pub const CUT: &str = "edit.cut";
+pub const PASTE: &str = "edit.paste";
+pub const FIND: &str = "edit.find";
+pub const REPLACE: &str = "edit.replace";
 
 pub static REGISTRY: &[CommandSpec] = &[
     CommandSpec {
@@ -69,6 +75,42 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Redo",
         category: Category::Edit,
         keys: &[Chord::new(KeyCode::Char('y'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: SELECT_ALL,
+        title: "Select all",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('a'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: COPY,
+        title: "Copy",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('c'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: CUT,
+        title: "Cut",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('x'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: PASTE,
+        title: "Paste",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('v'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: FIND,
+        title: "Find",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('f'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: REPLACE,
+        title: "Replace all",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::Char('r'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
         id: REDRAW,
