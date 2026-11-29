@@ -1,0 +1,552 @@
+// Copyright (c) 2026 Faris Alfarhan
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The embedded engine, with TeX Live as its file source for now.
+//!
+//! This is the native host PhiTeX asks for: kpathsea for files and fonts, a
+//! file store for formats and records, and a directory sink for outputs. One
+//! session is kept per document, so an edit rebuilds incrementally. The Shelf
+//! source swaps in behind the same `Host` trait later.
+
+#![cfg(feature = "phitex")]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use phitex_kpse::{Format, Kpse};
+use phitex_live::host::{Host, Key, Sink, Store};
+use phitex_live::session::{Job, Report, Session, Status};
+use phitex_tex::{Finder, ToolFinder, ToolSearch};
+
+use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend};
+
+const FORMATS: [Format; 8] = [
+    Format::Tfm,
+    Format::Vf,
+    Format::FontMap,
+    Format::Type1,
+    Format::Enc,
+    Format::OpenType,
+    Format::TrueType,
+    Format::Tex,
+];
+
+pub struct PhitexBackend {
+    cache: PathBuf,
+    active: Option<Active>,
+}
+
+struct Active {
+    path: PathBuf,
+    stem: String,
+    out_dir: PathBuf,
+    session: Session,
+}
+
+impl Default for PhitexBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PhitexBackend {
+    pub fn new() -> Self {
+        Self::with_cache(crate::config::paths::cache_dir().join("phitex"))
+    }
+
+    pub fn with_cache(cache: PathBuf) -> Self {
+        Self {
+            cache,
+            active: None,
+        }
+    }
+
+    fn report(&mut self, path: &Path, text: &str) -> BuildReport {
+        let start = Instant::now();
+        let recreate = self
+            .active
+            .as_ref()
+            .is_none_or(|active| active.path != path);
+
+        if recreate {
+            match make_active(path, text, &self.cache) {
+                Ok(active) => self.active = Some(active),
+                Err(error) => return BuildReport::error(error),
+            }
+        } else if let Some(active) = self.active.as_mut() {
+            active
+                .session
+                .set_text(phitex_live::tex::chars_owned(text.as_bytes().to_vec()));
+        }
+
+        let Some(active) = self.active.as_mut() else {
+            return BuildReport::error("no session");
+        };
+        let report = active.session.build();
+        to_build_report(&report, path, &active.out_dir, &active.stem, start)
+    }
+}
+
+impl TexBackend for PhitexBackend {
+    fn build(&mut self, request: &BuildRequest) -> BuildReport {
+        self.report(&request.path, &request.text)
+    }
+}
+
+/// A build with a fresh session. Used by the tests.
+pub fn build_once(path: &Path, text: &str, cache: &Path) -> BuildReport {
+    PhitexBackend::with_cache(cache.to_path_buf()).report(path, text)
+}
+
+fn make_active(path: &Path, text: &str, cache: &Path) -> Result<Active, String> {
+    let engine = phitex_live::tex::engine("pdflatex")?;
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("document")
+        .to_string();
+    let out_dir = cache.join("out").join(safe(&stem));
+    std::fs::create_dir_all(&out_dir).map_err(|error| error.to_string())?;
+
+    let job = Job {
+        engine,
+        ini: false,
+        etex: false,
+        file: path.file_name().map_or_else(
+            || "document.tex".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        path: path.to_path_buf(),
+        jobname: stem.clone(),
+        out_dir: out_dir.clone(),
+        threads: None,
+        spec: None,
+        wait_long: true,
+        node_records: false,
+        synctex: false,
+        origins: false,
+        recorder: false,
+        shell_escape: false,
+        pdf_date: now_seconds(),
+        fixpoint: true,
+        cache_limit: None,
+        edit_diagnostics: true,
+        inputs: Vec::new(),
+    };
+
+    let document_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let host = Arc::new(Machine::new(document_dir)?) as Arc<dyn Host>;
+    let store = Arc::new(FileStore::new(cache.join("store"))) as Arc<dyn Store>;
+    let sink = Arc::new(BuildSink::new(out_dir.clone())) as Arc<dyn Sink>;
+    let status = Arc::new(Status::default());
+
+    let chars = phitex_live::tex::chars_owned(text.as_bytes().to_vec());
+    let session = Session::new(job, Arc::from(chars), host, Some(store), sink, status);
+
+    Ok(Active {
+        path: path.to_path_buf(),
+        stem,
+        out_dir,
+        session,
+    })
+}
+
+fn to_build_report(
+    report: &Report,
+    path: &Path,
+    out_dir: &Path,
+    stem: &str,
+    start: Instant,
+) -> BuildReport {
+    let mut problems = Vec::new();
+    for diagnostic in &report.diagnostics {
+        let severity = match diagnostic.severity {
+            phitex_tex::Severity::Error => Severity::Error,
+            phitex_tex::Severity::Warning | phitex_tex::Severity::Diagnostic => Severity::Warning,
+        };
+        let mut message = diagnostic.message.clone();
+        if !diagnostic.file.is_empty() && diagnostic.file != path.to_string_lossy() {
+            message = format!("{}: {message}", diagnostic.file);
+        }
+        problems.push(Problem {
+            line: diagnostic.line.saturating_sub(1),
+            severity,
+            message,
+        });
+    }
+    for error in &report.out.errors {
+        problems.push(Problem {
+            line: 0,
+            severity: Severity::Error,
+            message: error.clone(),
+        });
+    }
+    for warning in &report.warnings {
+        problems.push(Problem {
+            line: 0,
+            severity: Severity::Warning,
+            message: warning.clone(),
+        });
+    }
+
+    let success = !report.format_failed && report.out.errors.is_empty();
+    let pdf = if report.out.pdf.is_empty() {
+        None
+    } else {
+        let path = out_dir.join(format!("{stem}.pdf"));
+        std::fs::write(&path, report.out.pdf.as_slice()).ok();
+        Some(path)
+    };
+
+    let mut log: Vec<String> = report.out.log.lines().map(str::to_string).collect();
+    if log.is_empty() {
+        log.extend(report.out.errors.iter().cloned());
+    }
+
+    BuildReport {
+        success,
+        pdf,
+        problems,
+        log,
+        elapsed: if report.wall.is_zero() {
+            start.elapsed()
+        } else {
+            report.wall
+        },
+    }
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0))
+}
+
+struct Machine {
+    tree: Arc<Tree>,
+    format_tree: Arc<Tree>,
+}
+
+impl Machine {
+    fn new(document_dir: &Path) -> Result<Self, String> {
+        let engine = phitex_live::tex::engine("pdflatex")?;
+        let tree = Arc::new(Tree::open(&engine, document_dir));
+        let format_tree = Arc::new(Tree::open_format(&engine));
+        if format_tree.input(engine.ini).is_none() {
+            return Err(format!("can't find {} (kpathsea)", engine.ini));
+        }
+        Ok(Self { tree, format_tree })
+    }
+}
+
+impl Host for Machine {
+    fn locate(&self, name: &str) -> Option<PathBuf> {
+        self.tree.input(name)
+    }
+
+    fn locate_font(&self, name: &str) -> Option<PathBuf> {
+        self.tree.font(name)
+    }
+
+    fn read(&self, path: &Path) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+
+    fn has_format_file(&self, name: &str) -> bool {
+        self.format_tree.input(name).is_some()
+    }
+
+    fn format_finder(&self) -> Option<Finder> {
+        let tree = self.format_tree.clone();
+        Some(Arc::new(move |name: &str| {
+            let path = tree.find(name)?;
+            let bytes = std::fs::read(&path).ok()?;
+            Some((path.to_string_lossy().into_owned(), bytes))
+        }))
+    }
+
+    fn content_key(&self) -> Option<phitex_tex::ContentKey> {
+        let tree = self.format_tree.clone();
+        Some(Arc::new(move |name: &str| {
+            let path = tree.find(name)?.to_string_lossy().into_owned();
+            let key = phitex_tex::file_stat_key(&path);
+            (!key.is_empty()).then_some((path, key))
+        }))
+    }
+
+    fn tool_finder(&self) -> Option<ToolFinder> {
+        let tree = self.tree.clone();
+        Some(Arc::new(move |search: ToolSearch, name: &str| {
+            let path = tree.tool_input(search, name)?;
+            let bytes = std::fs::read(&path).ok()?;
+            Some((path.to_string_lossy().into_owned(), bytes))
+        }))
+    }
+}
+
+/// kpathsea as one program of TeX Live.
+struct Tree {
+    kpse: Mutex<Kpse>,
+    glyph: Mutex<Option<(u32, Option<String>)>>,
+}
+
+impl Tree {
+    fn open(engine: &phitex_live::tex::Engine, document_dir: &Path) -> Self {
+        Self::with(engine, false, Some(document_dir))
+    }
+
+    fn open_format(engine: &phitex_live::tex::Engine) -> Self {
+        Self::with(engine, true, None)
+    }
+
+    fn with(engine: &phitex_live::tex::Engine, format: bool, document_dir: Option<&Path>) -> Self {
+        let mut kpse = kpse(engine.name, engine.kpse_engine);
+        if format {
+            for format in FORMATS {
+                kpse.drop_cwd(format);
+            }
+        }
+        if let Some(dir) = document_dir {
+            let prefix = format!("{}//", dir.display());
+            for var in ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS"] {
+                let old = kpse
+                    .var_value(var)
+                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    .unwrap_or_default();
+                kpse.set_var(var, &format!("{prefix}:{old}"));
+            }
+        }
+        Self {
+            kpse: Mutex::new(kpse),
+            glyph: Mutex::new(None),
+        }
+    }
+
+    fn find(&self, key: &str) -> Option<PathBuf> {
+        match phitex_tex::font_name(key) {
+            Some(name) => self.font(name),
+            None => self.input(key),
+        }
+    }
+
+    fn input(&self, name: &str) -> Option<PathBuf> {
+        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
+        kpse.find_file(name.as_bytes(), Format::Tex, false)
+            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
+    }
+
+    fn font(&self, name: &str) -> Option<PathBuf> {
+        if let Some((font, dpi)) = phitex_kpse::pk_name(name) {
+            return self.pk(font, dpi, phitex_kpse::pk_settings(name));
+        }
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let format = match ext.to_ascii_lowercase().as_str() {
+            "tfm" => Format::Tfm,
+            "vf" => Format::Vf,
+            "map" => Format::FontMap,
+            "pfb" | "pfa" => Format::Type1,
+            "enc" => Format::Enc,
+            "otf" => Format::OpenType,
+            "ttf" | "ttc" => Format::TrueType,
+            _ => Format::Tex,
+        };
+        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
+        kpse.find_file(name.as_bytes(), format, false)
+            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
+    }
+
+    fn pk(&self, font: &str, dpi: u32, glyph: Option<(u32, Option<&str>)>) -> Option<PathBuf> {
+        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((bdpi, mode)) = glyph {
+            let mut current = self.glyph.lock().unwrap_or_else(PoisonError::into_inner);
+            let want = (bdpi, mode.map(str::to_string));
+            if current.as_ref() != Some(&want) {
+                kpse.init_prog(bdpi, mode.map(str::as_bytes));
+                *current = Some(want);
+            }
+        }
+        kpse.find_pk(font.as_bytes(), dpi)
+            .map(|(path, _)| phitex_kpse::path_of(&path).to_path_buf())
+    }
+
+    fn tool_input(&self, search: ToolSearch, name: &str) -> Option<PathBuf> {
+        let format = match search {
+            ToolSearch::BibStyle => Format::Bst,
+            ToolSearch::BibData => Format::Bib,
+            ToolSearch::IndexStyle => Format::Ist,
+            _ => return None,
+        };
+        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
+        kpse.find_file(name.as_bytes(), format, false)
+            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
+    }
+}
+
+fn kpse(progname: &str, engine: &str) -> Kpse {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.canonicalize().ok());
+    let own = exe
+        .as_ref()
+        .and_then(|path| path.parent().map(Path::to_path_buf));
+    if let Some(dir) = &own {
+        let mut candidate = Kpse::new(dir, progname, engine);
+        if candidate.var_value("TEXMF").is_some() {
+            return candidate;
+        }
+    }
+    let tex_dir = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(format!("tex{}", std::env::consts::EXE_SUFFIX)))
+            .filter_map(|path| path.canonicalize().ok())
+            .find(|path| path.is_file() && Some(path) != exe.as_ref())
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+    });
+    let dir = tex_dir.or(own).unwrap_or_else(|| PathBuf::from("/usr/bin"));
+    Kpse::new(&dir, progname, engine)
+}
+
+struct FileStore {
+    root: PathBuf,
+}
+
+impl FileStore {
+    fn new(root: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(root.join("doc"));
+        let _ = std::fs::create_dir_all(root.join("format"));
+        let _ = std::fs::create_dir_all(root.join("formats"));
+        Self { root }
+    }
+
+    fn path(&self, key: Key<'_>) -> PathBuf {
+        match key {
+            Key::Doc(name) => self.root.join("doc").join(safe(name)),
+            Key::Format(name, kind) => self.root.join("format").join(safe(name)).join(safe(kind)),
+        }
+    }
+
+    fn format_paths(&self, name: &str) -> (PathBuf, PathBuf) {
+        (
+            self.root
+                .join("formats")
+                .join(format!("{}.key", safe(name))),
+            self.root
+                .join("formats")
+                .join(format!("{}.bin", safe(name))),
+        )
+    }
+}
+
+impl Store for FileStore {
+    fn get(&self, key: Key<'_>) -> Option<Vec<u8>> {
+        std::fs::read(self.path(key)).ok()
+    }
+
+    fn put(&self, key: Key<'_>, bytes: &[u8]) {
+        write_atomic(&self.path(key), bytes);
+    }
+
+    fn put_durable(&self, key: Key<'_>, bytes: &[u8]) {
+        write_atomic(&self.path(key), bytes);
+    }
+
+    fn format(&self, name: &str) -> Option<([u8; 32], Vec<u8>)> {
+        let (key_path, bytes_path) = self.format_paths(name);
+        let key = std::fs::read(key_path).ok()?;
+        let bytes = std::fs::read(bytes_path).ok()?;
+        Some((key.try_into().ok()?, bytes))
+    }
+
+    fn put_format(&self, name: &str, key: &[u8; 32], bytes: &[u8]) {
+        let (key_path, bytes_path) = self.format_paths(name);
+        write_atomic(&key_path, key);
+        write_atomic(&bytes_path, bytes);
+    }
+}
+
+struct BuildSink {
+    dir: PathBuf,
+}
+
+impl BuildSink {
+    fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let path = self.dir.join(safe(name));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(path)
+    }
+}
+
+impl Sink for BuildSink {
+    fn begin(&self) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())
+    }
+
+    fn put(&self, name: &str, bytes: &[u8], _hash: u64) -> Result<PathBuf, String> {
+        self.write(name, bytes)
+    }
+
+    fn put_main(&self, name: &str, bytes: &Arc<Vec<u8>>, _hash: u64) -> Result<PathBuf, String> {
+        self.write(name, bytes.as_slice())
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.write(name, bytes).map(|_| ())
+    }
+
+    fn dir_of(&self, name: &str) -> Result<(), String> {
+        let path = self.dir.join(safe(name));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn remove(&self, name: &str) {
+        let _ = std::fs::remove_file(self.dir.join(safe(name)));
+    }
+
+    fn get(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.dir.join(safe(name))).ok()
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(safe(name))
+    }
+
+    fn here(&self) -> PathBuf {
+        self.dir.clone()
+    }
+}
+
+fn safe(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let temp = path.with_extension("tmp");
+    if std::fs::write(&temp, bytes).is_ok() {
+        let _ = std::fs::rename(&temp, path);
+    }
+}

@@ -1247,7 +1247,9 @@ version = "2.0.0-alpha.3"
 dependencies = [
  "color-eyre",
  "crossterm",
+ "phitex-kpse",
  "phitex-live",
+ "phitex-tex",
  "pretty_assertions",
  "ratatui",
  "ropey",
@@ -1598,6 +1600,11 @@ source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df
 
 [[package]]
 name = "phitex-graphite"
+version = "0.0.0"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+
+[[package]]
+name = "phitex-kpse"
 version = "0.0.0"
 source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
 

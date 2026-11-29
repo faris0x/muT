@@ -3,9 +3,13 @@
 
 //! Typesetting: build reports, diagnostics and the log.
 //!
-//! The backend trait is the seam the embedded PhiTeX engine will slot into.
-//! Until it builds on the pinned toolchain, a system `pdflatex` runs the same
-//! report so the pipeline and the inspector can be finished and tested.
+//! The backend trait is the seam between the editor and the engine. The
+//! embedded PhiTeX backend uses the buffer text directly; the pdflatex bridge
+//! is kept for builds without the `phitex` feature until the embedded path is
+//! the default.
+
+#[cfg(feature = "phitex")]
+pub mod embedded;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,17 +69,24 @@ impl BuildReport {
     }
 }
 
-/// The seam for the engine.
-pub trait TexBackend: Send + Sync {
-    fn build(&self, root: &Path) -> BuildReport;
+#[derive(Debug, Clone)]
+pub struct BuildRequest {
+    pub path: PathBuf,
+    pub text: String,
 }
 
-/// A bridge backend while the embedded engine is being integrated.
+/// The seam for the engine. One backend lives for the process, so an embedded
+/// session can keep its incremental state between builds.
+pub trait TexBackend: Send {
+    fn build(&mut self, request: &BuildRequest) -> BuildReport;
+}
+
+/// A bridge backend for builds without the `phitex` feature.
 pub struct PdflatexBackend;
 
 impl TexBackend for PdflatexBackend {
-    fn build(&self, root: &Path) -> BuildReport {
-        build_with_pdflatex(root)
+    fn build(&mut self, request: &BuildRequest) -> BuildReport {
+        build_with_pdflatex(&request.path)
     }
 }
 

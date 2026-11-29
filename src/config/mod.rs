@@ -19,6 +19,10 @@ name = "frost"
 tab_width = 4
 scrolloff = 4
 
+[build]
+auto = true
+delay_ms = 250
+
 [keys]
 # Rebind anything by command id, for example:
 # "ctrl+q" = "file.save"
@@ -29,6 +33,7 @@ scrolloff = 4
 pub struct Config {
     pub theme: ThemeConfig,
     pub editor: EditorConfig,
+    pub build: BuildConfig,
     pub keys: BTreeMap<String, String>,
 }
 
@@ -43,6 +48,24 @@ pub struct ThemeConfig {
 pub struct EditorConfig {
     pub tab_width: usize,
     pub scrolloff: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct BuildConfig {
+    /// Rebuild shortly after an edit, without waiting for Ctrl+B.
+    pub auto: bool,
+    /// Quiet time before an automatic build, in milliseconds.
+    pub delay_ms: u64,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            delay_ms: 250,
+        }
+    }
 }
 
 impl Default for ThemeConfig {
@@ -87,6 +110,7 @@ impl Config {
     fn sanitized(mut self) -> Self {
         self.editor.tab_width = self.editor.tab_width.clamp(1, 16);
         self.editor.scrolloff = self.editor.scrolloff.min(20);
+        self.build.delay_ms = self.build.delay_ms.clamp(50, 5000);
         if !crate::ui::theme::exists(&self.theme.name) {
             tracing::warn!(theme = %self.theme.name, "unknown theme, using frost");
             self.theme.name = "frost".to_string();

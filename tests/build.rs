@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use mu_t::tex::{PdflatexBackend, Severity, TexBackend};
+use mu_t::tex::{BuildRequest, PdflatexBackend, Severity, TexBackend};
 
 fn pdflatex_available() -> bool {
     Command::new("pdflatex")
@@ -19,12 +19,19 @@ fn path(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn request(name: &str) -> BuildRequest {
+    let path = path(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    BuildRequest { path, text }
+}
+
 #[test]
 fn builds_the_paper_when_pdflatex_is_installed() {
     if !pdflatex_available() {
         return;
     }
-    let report = PdflatexBackend.build(&path("paper.tex"));
+    let mut backend = PdflatexBackend;
+    let report = backend.build(&request("paper.tex"));
     assert!(
         report.success,
         "build failed: {:?}",
@@ -44,7 +51,8 @@ fn reports_the_error_line_of_a_broken_document() {
     if !pdflatex_available() {
         return;
     }
-    let report = PdflatexBackend.build(&path("broken.tex"));
+    let mut backend = PdflatexBackend;
+    let report = backend.build(&request("broken.tex"));
     assert!(!report.success);
     let error = report
         .problems

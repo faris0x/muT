@@ -8,11 +8,13 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 3 of the rewrite, in progress: the build pipeline and the inspector.
-`Ctrl+B` saves and builds, the status line reports the time or the error count,
-and the inspector shows problems and the raw log. The build runs through a
-pdflatex bridge for now; the embedded PhiTeX engine is the next step. Preview
-arrives with the PDF pipeline after that.
+Phase 3 of the rewrite, in progress: the build pipeline, the inspector and the
+embedded engine. PhiTeX runs in process behind the `phitex` feature, with
+kpathsea as the file source for now, so it needs TeX Live on the machine. A
+session is kept per document: the first build takes a few seconds while the
+LaTeX format is cached, and later edits rebuild in well under a second. Edits
+rebuild automatically after a short pause. The Shelf file source, which removes
+the TeX Live requirement, is the next step. Preview arrives after that.
 
 ## Keys
 
@@ -55,6 +57,10 @@ name = "frost"              # frost, ember or paper
 tab_width = 4
 scrolloff = 4
 
+[build]
+auto = true                 # rebuild after a pause, with the embedded engine
+delay_ms = 250
+
 [keys]
 # Any command id can gain a key. Defaults stay bound.
 # "ctrl+k" = "file.save"
@@ -78,7 +84,7 @@ that cannot be parsed, is reported in the log instead of failing silently.
 ## Build and run
 
 ```bash
-cargo build --release
+cargo build --release --features phitex
 ./target/release/muT
 ```
 

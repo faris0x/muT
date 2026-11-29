@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
@@ -20,7 +20,7 @@ use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
-use crate::tex::{self, BuildReport, Problem, Severity, TexBackend};
+use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend};
 use crate::ui;
 use crate::ui::card;
 use crate::ui::syntax::SyntaxCache;
@@ -125,7 +125,10 @@ pub struct App {
     pub build: BuildState,
     pub problems: Vec<Problem>,
     pub build_log: Vec<String>,
-    build_rx: Option<Receiver<BuildReport>>,
+    build_tx: Option<Sender<BuildRequest>>,
+    build_rx: Receiver<BuildReport>,
+    build_due: Option<Instant>,
+    build_manual: bool,
     anchor: Option<Cursor>,
     goal: Option<usize>,
     message: Option<(String, Instant)>,
@@ -172,6 +175,21 @@ impl App {
         let theme = theme::by_name(&config.theme.name);
         let syntax = SyntaxCache::new(&config.theme.name);
 
+        let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
+        let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
+        std::thread::Builder::new()
+            .name("muT-build".to_string())
+            .spawn(move || {
+                let mut backend: Box<dyn TexBackend> = backend();
+                while let Ok(request) = request_rx.recv() {
+                    let report = backend.build(&request);
+                    if report_tx.send(report).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
+
         let mut app = Self {
             running: true,
             dirty: true,
@@ -191,7 +209,10 @@ impl App {
             build: BuildState::Idle,
             problems: Vec::new(),
             build_log: Vec::new(),
-            build_rx: None,
+            build_tx: Some(request_tx),
+            build_rx: report_rx,
+            build_due: None,
+            build_manual: false,
             anchor: None,
             goal: None,
             message,
@@ -216,6 +237,7 @@ impl App {
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
+            self.tick_build();
             if self.dirty {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
@@ -358,7 +380,7 @@ impl App {
             commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
             commands::PALETTE => self.open_palette(),
             commands::HELP => self.open_help(),
-            commands::BUILD => self.build(),
+            commands::BUILD => self.build(true),
             commands::TOGGLE_INSPECTOR => self.toggle_inspector(),
             commands::FOCUS_EDITOR => self.focus_editor(),
             commands::FOCUS_INSPECTOR => self.focus_inspector(),
@@ -500,15 +522,20 @@ impl App {
         self.ensure_visible();
     }
 
-    fn build(&mut self) {
+    fn build(&mut self, manual: bool) {
         if matches!(self.build, BuildState::Building { .. }) {
-            self.set_message("A build is already running");
+            if manual {
+                self.set_message("A build is already running");
+            }
             return;
         }
         let Some(path) = self.buffer.path().map(std::path::Path::to_path_buf) else {
-            self.set_message("Save the document before building");
+            if manual {
+                self.set_message("Save the document before building");
+            }
             return;
         };
+        #[cfg(not(feature = "phitex"))]
         if self.buffer.modified() {
             self.save();
             if self.buffer.modified() {
@@ -516,43 +543,67 @@ impl App {
             }
         }
 
-        let (tx, rx) = mpsc::channel();
-        self.build_rx = Some(rx);
+        let text = self.buffer.text();
+        let Some(tx) = &self.build_tx else {
+            self.set_message("The build worker is not running");
+            return;
+        };
+        let request = BuildRequest { path, text };
+        if tx.send(request).is_err() {
+            self.build_tx = None;
+            self.set_message("The build worker stopped");
+            return;
+        }
         self.build = BuildState::Building {
             started: Instant::now(),
         };
-        self.set_message("Building...");
-        std::thread::spawn(move || {
-            let report = tex::PdflatexBackend.build(&path);
-            let _ = tx.send(report);
-        });
+        self.build_manual = manual;
+        if manual {
+            self.set_message("Building...");
+        }
+    }
+
+    fn schedule_build(&mut self) {
+        if !self.config.build.auto || !cfg!(feature = "phitex") {
+            return;
+        }
+        if self.buffer.path().is_none() {
+            return;
+        }
+        self.build_due = Some(Instant::now() + Duration::from_millis(self.config.build.delay_ms));
+    }
+
+    fn tick_build(&mut self) {
+        if self.build_due.is_some_and(|due| Instant::now() >= due)
+            && !matches!(self.build, BuildState::Building { .. })
+        {
+            self.build_due = None;
+            self.build(false);
+        }
     }
 
     fn poll_build(&mut self) {
-        let received = match &self.build_rx {
-            Some(rx) => rx.try_recv(),
-            None => return,
-        };
-        match received {
+        match self.build_rx.try_recv() {
             Ok(report) => {
-                self.build_rx = None;
                 self.apply_report(report);
                 self.dirty = true;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.build_rx = None;
-                self.problems = vec![Problem {
-                    line: 0,
-                    severity: Severity::Error,
-                    message: "the build worker stopped".to_string(),
-                }];
-                self.build = BuildState::Failed {
-                    elapsed: Duration::ZERO,
-                    errors: 1,
-                };
-                self.set_message("Build failed");
-                self.open_problems();
+                if matches!(self.build, BuildState::Building { .. }) {
+                    self.problems = vec![Problem {
+                        line: 0,
+                        severity: Severity::Error,
+                        message: "the build worker stopped".to_string(),
+                    }];
+                    self.build = BuildState::Failed {
+                        elapsed: Duration::ZERO,
+                        errors: 1,
+                    };
+                    self.set_message("Build failed");
+                    self.open_problems();
+                }
+                self.build_tx = None;
                 self.dirty = true;
             }
         }
@@ -863,6 +914,7 @@ impl App {
         self.record(start, removed, String::new(), before, after, Group::Other);
         self.rebuild_wrap();
         self.ensure_visible();
+        self.schedule_build();
         self.set_message("Cut");
     }
 
@@ -915,6 +967,7 @@ impl App {
         self.record(0, old, new, before, after, Group::Other);
         self.rebuild_wrap();
         self.ensure_visible();
+        self.schedule_build();
         count
     }
 
@@ -971,6 +1024,7 @@ impl App {
         self.record(at, removed, text.to_string(), before, after, group);
         self.goal = None;
         self.ensure_visible();
+        self.schedule_build();
         self.dirty = true;
     }
 
@@ -987,6 +1041,7 @@ impl App {
         self.record(start, removed, String::new(), before, after, Group::Other);
         self.goal = None;
         self.ensure_visible();
+        self.schedule_build();
         self.dirty = true;
         true
     }
@@ -1030,6 +1085,7 @@ impl App {
         self.record(at, removed, String::new(), before, after, Group::Backspace);
         self.goal = None;
         self.ensure_visible();
+        self.schedule_build();
         self.dirty = true;
     }
 
@@ -1057,6 +1113,7 @@ impl App {
         let cursor = self.cursor;
         self.record(at, removed, String::new(), cursor, cursor, Group::Delete);
         self.ensure_visible();
+        self.schedule_build();
         self.dirty = true;
     }
 
@@ -1091,6 +1148,7 @@ impl App {
                 self.buffer.set_modified(self.history.is_modified());
                 self.rebuild_wrap();
                 self.ensure_visible();
+                self.schedule_build();
                 self.set_message("Undo");
             }
             None => self.set_message("Nothing to undo"),
@@ -1106,6 +1164,7 @@ impl App {
                 self.buffer.set_modified(self.history.is_modified());
                 self.rebuild_wrap();
                 self.ensure_visible();
+                self.schedule_build();
                 self.set_message("Redo");
             }
             None => self.set_message("Nothing to redo"),
@@ -1282,6 +1341,17 @@ impl App {
             Some((text, until)) if *until > Instant::now() => Some(text),
             _ => None,
         }
+    }
+}
+
+fn backend() -> Box<dyn TexBackend> {
+    #[cfg(feature = "phitex")]
+    {
+        Box::new(crate::tex::embedded::PhitexBackend::new())
+    }
+    #[cfg(not(feature = "phitex"))]
+    {
+        Box::new(crate::tex::PdflatexBackend)
     }
 }
 
@@ -1815,6 +1885,31 @@ mod tests {
         assert_eq!(app.inspector.log_scroll, 3);
         app.handle_key(key(KeyCode::PageDown));
         assert_eq!(app.inspector.log_scroll, 0);
+    }
+
+    #[cfg(feature = "phitex")]
+    #[test]
+    fn typing_schedules_an_automatic_build() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_size(Some(path), 120, 30);
+        app.handle_key(key(KeyCode::Char('x')));
+        assert!(app.build_due.is_some());
+    }
+
+    #[cfg(feature = "phitex")]
+    #[test]
+    fn auto_build_can_be_disabled() {
+        let config: Config = toml::from_str(
+            r"
+            [build]
+            auto = false
+            ",
+        )
+        .unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_config(Some(path), 120, 30, config);
+        app.handle_key(key(KeyCode::Char('x')));
+        assert!(app.build_due.is_none());
     }
 
     #[test]
