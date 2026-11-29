@@ -89,7 +89,7 @@ impl Default for Inspector {
 
 const PREVIEW_ID: u32 = 100;
 const TITLE_ID: u32 = 101;
-const PREVIEW_DPI: u32 = 300;
+const PREVIEW_DPI: u32 = 600;
 const PREVIEW_DPI_FAST: u32 = 150;
 
 pub struct PreviewImage {
@@ -110,6 +110,7 @@ pub struct Preview {
     pub image: Option<Arc<PreviewImage>>,
     pub error: Option<String>,
     pub night: bool,
+    pub hash: u64,
 }
 
 impl Default for Preview {
@@ -123,12 +124,14 @@ impl Default for Preview {
             image: None,
             error: None,
             night: false,
+            hash: 0,
         }
     }
 }
 
 struct RasterRequest {
     pdf: Arc<Vec<u8>>,
+    hash: u64,
     page: usize,
     dpi: u32,
     night: bool,
@@ -687,6 +690,7 @@ impl App {
         let refresh_preview = report.success;
         if let Some(path) = report.pdf.as_deref() {
             if let Ok(bytes) = std::fs::read(path) {
+                self.preview.hash = fnv(&bytes);
                 self.preview.pdf = Some(Arc::new(bytes));
             }
         }
@@ -825,6 +829,7 @@ impl App {
         };
         let _ = tx.send(RasterRequest {
             pdf,
+            hash: self.preview.hash,
             page: self.preview.page,
             dpi,
             night: self.preview.night,
@@ -1718,12 +1723,37 @@ fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<Buil
 fn spawn_raster_worker() -> (Sender<RasterRequest>, Receiver<RasterResult>) {
     let (raster_tx, raster_request_rx) = mpsc::channel::<RasterRequest>();
     let (raster_result_tx, raster_rx) = mpsc::channel::<RasterResult>();
+    let mut cache: Vec<(u64, usize, u32, bool, pdf::RenderedPage)> = Vec::new();
     std::thread::Builder::new()
         .name("muT-raster".to_string())
         .spawn(move || {
             while let Ok(request) = raster_request_rx.recv() {
-                let rendered =
-                    pdf::render_page(request.pdf, request.page, request.dpi, request.night);
+                let cached = cache.iter().find(|entry| {
+                    entry.0 == request.hash
+                        && entry.1 == request.page
+                        && entry.2 == request.dpi
+                        && entry.3 == request.night
+                });
+                let rendered = if let Some((_, _, _, _, page)) = cached {
+                    Ok(page.clone())
+                } else {
+                    let rendered =
+                        pdf::render_page(request.pdf, request.page, request.dpi, request.night);
+                    if let Ok(ref page) = rendered {
+                        cache.insert(
+                            0,
+                            (
+                                request.hash,
+                                request.page,
+                                request.dpi,
+                                request.night,
+                                page.clone(),
+                            ),
+                        );
+                        cache.truncate(4);
+                    }
+                    rendered
+                };
                 let result = RasterResult {
                     page: request.page,
                     dpi: request.dpi,
@@ -1741,6 +1771,15 @@ fn spawn_raster_worker() -> (Sender<RasterRequest>, Receiver<RasterResult>) {
 
 fn backend(source: TexSource) -> Box<dyn TexBackend> {
     Box::new(crate::tex::embedded::PhitexBackend::with_source(source))
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 fn is_global(id: &str) -> bool {

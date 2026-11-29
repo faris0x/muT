@@ -41,8 +41,9 @@ pub fn spawn(tint: (u8, u8, u8)) -> Receiver<Arc<TitleImage>> {
 
 fn cache_path((red, green, blue): (u8, u8, u8)) -> PathBuf {
     paths::cache_dir().join("title").join(format!(
-        "title-{}-{red:02x}{green:02x}{blue:02x}.png",
-        env!("CARGO_PKG_VERSION")
+        "title-{}-{}-{red:02x}{green:02x}{blue:02x}.png",
+        env!("CARGO_PKG_VERSION"),
+        pdf::TITLE_DPI
     ))
 }
 

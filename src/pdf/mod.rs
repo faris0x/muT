@@ -10,6 +10,8 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
+pub const TITLE_DPI: u32 = 1200;
+
 #[derive(Debug, Clone)]
 pub struct RenderedPage {
     pub png: Vec<u8>,
@@ -75,6 +77,7 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder
             .write_header()
             .map_err(|error| format!("PNG header: {error}"))?;
@@ -96,7 +99,7 @@ pub fn render_title(pdf: Arc<Vec<u8>>, tint: (u8, u8, u8)) -> Result<RenderedPag
         return Err("the PDF has no pages".to_string());
     }
     let page = &pages[0];
-    let scale = 240.0 / 72.0;
+    let scale = TITLE_DPI as f32 / 72.0;
     let pixmap = render(
         page,
         &RenderCache::new(),
