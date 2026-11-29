@@ -8,15 +8,15 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 5 of the rewrite: the rebuild loop, the live page preview and SyncTeX. PhiTeX
+Phase 6 of the rewrite: the workspace, the rebuild loop, the live page preview and
+SyncTeX. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
 Preview tab shows the page, rendered with hayro and placed through the Kitty
 graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
 so a page turn takes about five milliseconds once the neighbouring pages are
-warm. A click in the preview jumps to the source line with SyncTeX, and the
-line is highlighted on the page. The version title on the frame is typeset by
+warm. A click in the preview jumps to the source line with SyncTeX. The version title on the frame is typeset by
 PhiTeX and cached.
 
 ## Keys
@@ -36,7 +36,9 @@ PhiTeX and cached.
 | `Ctrl+Space` | Toggle the inspector |
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
 | `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
+| `Alt+4` / `Alt+5` | Inspector: files / outline |
 | `F2` / `F3` / `F4` | Inspector: problems / log / preview |
+| `F5` / `F6` | Inspector: files / outline |
 | `+` / `-` / `0` | Zoom in / out / fit (preview) |
 | `n` / `p` | Next / previous page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
@@ -48,8 +50,16 @@ PhiTeX and cached.
 | `Tab` | Four spaces |
 | `Esc` | Clear the selection or close a prompt |
 
-The editor opens any UTF-8 file. The `testdata/paper` document is a good
-fixture, including Arabic and wide characters in `testdata/arabic`.
+The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
+included section opens inside the paper that includes it. The Files tab shows
+the workspace tree; `r` makes a selected document the root and `f` filters the
+tree. The Outline tab lists sections, floats, equations and labels, and Enter
+jumps to the source. Open files, cursors and expanded directories are restored
+on the next start. External changes reload a clean buffer and never overwrite a
+dirty one.
+
+The `testdata/paper` document is a good fixture, including Arabic and wide
+characters in `testdata/arabic`.
 
 Build output and logs are ignored by git. The TUI log is at
 `$XDG_CACHE_HOME/mut/mut.log`.

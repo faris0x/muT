@@ -101,16 +101,6 @@ fn render_scaled(
     })
 }
 
-/// A tiny solid RGBA PNG, used for the cursor highlight overlay.
-pub fn solid_png(rgba: [u8; 4]) -> Vec<u8> {
-    let size = 4u32;
-    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
-    for _ in 0..size * size {
-        pixels.extend_from_slice(&rgba);
-    }
-    encode_png(size, size, &pixels).unwrap_or_default()
-}
-
 fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {

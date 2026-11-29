@@ -17,12 +17,21 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let focused = app.focus == Focus::Inspector;
     let border = if focused { theme.accent } else { theme.border };
 
+    let compact = area.width < 44;
     let problems = match app.problems.len() {
-        0 => " Problems ".to_string(),
-        count => format!(" Problems {count} "),
+        0 => (if compact { " Prob " } else { " Problems " }).to_string(),
+        count => {
+            if compact {
+                format!(" Prob {count} ")
+            } else {
+                format!(" Problems {count} ")
+            }
+        }
     };
     let preview = if app.preview.pages == 0 {
-        " Preview ".to_string()
+        (if compact { " Prev " } else { " Preview " }).to_string()
+    } else if compact {
+        format!(" Prev {}/{} ", app.preview.page + 1, app.preview.pages)
     } else {
         format!(" Preview {}/{} ", app.preview.page + 1, app.preview.pages)
     };
@@ -31,6 +40,8 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         (problems.as_str(), InspectorTab::Problems),
         (" Log ", InspectorTab::Log),
         (preview.as_str(), InspectorTab::Preview),
+        (" Files ", InspectorTab::Files),
+        (" Outline ", InspectorTab::Outline),
     ]
     .into_iter()
     .enumerate()
@@ -62,12 +73,15 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         InspectorTab::Problems => render_problems(app, frame, content_area, theme),
         InspectorTab::Log => render_log(app, frame, content_area, theme),
         InspectorTab::Preview => render_preview(app, frame, content_area, theme),
+        InspectorTab::Files => render_files(app, frame, content_area, theme),
+        InspectorTab::Outline => render_outline(app, frame, content_area, theme),
     }
 
     let hint = match app.inspector.tab {
-        InspectorTab::Problems => " j/k select  Enter jump  Esc editor",
+        InspectorTab::Problems | InspectorTab::Outline => " j/k select  Enter jump  Esc editor",
         InspectorTab::Log => " j/k scroll  Esc editor",
         InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  i invert  Esc",
+        InspectorTab::Files => " Enter open  r root  f filter  Esc editor",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -166,6 +180,124 @@ fn render_log(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         lines.push(Line::from(Span::styled(
             format!(" {text}"),
             Style::default().fg(colour).bg(theme.bg),
+        )));
+    }
+
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        area,
+    );
+}
+
+fn render_files(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    let entries = app.workspace.entries();
+    if entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                " No files",
+                Style::default().fg(theme.dim).bg(theme.bg),
+            )))
+            .style(Style::default().bg(theme.bg)),
+            area,
+        );
+        return;
+    }
+
+    let visible = usize::from(area.height);
+    let selected = app.workspace.selected;
+    let offset = selected.saturating_sub(visible.saturating_sub(1));
+    let width = usize::from(area.width);
+    let active = app.buffer.path();
+    let mut lines = Vec::with_capacity(visible);
+
+    for (index, entry) in entries.iter().enumerate().skip(offset).take(visible) {
+        let is_selected = index == selected && app.focus == Focus::Inspector;
+        let background = if is_selected {
+            theme.selection_bg
+        } else {
+            theme.bg
+        };
+        let name = entry
+            .path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let indent = "  ".repeat(entry.depth);
+        let marker = if entry.is_dir {
+            if app
+                .workspace
+                .expanded()
+                .any(|directory| directory == &entry.path)
+            {
+                "v "
+            } else {
+                "> "
+            }
+        } else if active == Some(entry.path.as_path()) {
+            "* "
+        } else {
+            "  "
+        };
+        let root = if entry.is_root_file { " [root]" } else { "" };
+        let text = format!(" {indent}{marker}{name}{root}");
+        let text: String = text.chars().take(width).collect();
+        let colour = if entry.is_dir {
+            theme.dim
+        } else if active == Some(entry.path.as_path()) {
+            theme.accent
+        } else {
+            theme.fg
+        };
+        lines.push(Line::from(Span::styled(
+            text,
+            Style::default().fg(colour).bg(background),
+        )));
+    }
+
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        area,
+    );
+}
+
+fn render_outline(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    if app.outline.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                " No headings yet",
+                Style::default().fg(theme.dim).bg(theme.bg),
+            )))
+            .style(Style::default().bg(theme.bg)),
+            area,
+        );
+        return;
+    }
+
+    let visible = usize::from(area.height);
+    let selected = app.inspector.outline_selected;
+    let offset = selected.saturating_sub(visible.saturating_sub(1));
+    let width = usize::from(area.width);
+    let mut lines = Vec::with_capacity(visible);
+
+    for (index, item) in app.outline.iter().enumerate().skip(offset).take(visible) {
+        let is_selected = index == selected && app.focus == Focus::Inspector;
+        let background = if is_selected {
+            theme.selection_bg
+        } else {
+            theme.bg
+        };
+        let indent = "  ".repeat(item.level.min(6));
+        let text = format!(" {indent}{}", item.title);
+        let text: String = text.chars().take(width).collect();
+        let colour = if is_selected {
+            theme.accent
+        } else if item.level <= 2 {
+            theme.fg
+        } else {
+            theme.dim
+        };
+        lines.push(Line::from(Span::styled(
+            text,
+            Style::default().fg(colour).bg(background),
         )));
     }
 

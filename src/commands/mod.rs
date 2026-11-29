@@ -56,7 +56,10 @@ pub const FOCUS_INSPECTOR: &str = "view.focus_inspector";
 pub const INSPECTOR_PROBLEMS: &str = "view.inspector_problems";
 pub const INSPECTOR_LOG: &str = "view.inspector_log";
 pub const INSPECTOR_PREVIEW: &str = "view.inspector_preview";
+pub const INSPECTOR_FILES: &str = "view.inspector_files";
+pub const INSPECTOR_OUTLINE: &str = "view.inspector_outline";
 pub const SAVE: &str = "file.save";
+pub const FILE_RELOAD: &str = "file.reload";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
 pub const SELECT_ALL: &str = "edit.select_all";
@@ -121,6 +124,12 @@ pub static REGISTRY: &[CommandSpec] = &[
         keys: &[Chord::new(KeyCode::Char('b'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
+        id: SAVE,
+        title: "Save",
+        category: Category::File,
+        keys: &[Chord::new(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
         id: TOGGLE_INSPECTOR,
         title: "Toggle inspector",
         category: Category::View,
@@ -166,16 +175,34 @@ pub static REGISTRY: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        id: INSPECTOR_FILES,
+        title: "Inspector: files",
+        category: Category::View,
+        keys: &[
+            Chord::new(KeyCode::Char('4'), KeyModifiers::ALT),
+            Chord::new(KeyCode::F(5), KeyModifiers::NONE),
+        ],
+    },
+    CommandSpec {
+        id: INSPECTOR_OUTLINE,
+        title: "Inspector: outline",
+        category: Category::View,
+        keys: &[
+            Chord::new(KeyCode::Char('5'), KeyModifiers::ALT),
+            Chord::new(KeyCode::F(6), KeyModifiers::NONE),
+        ],
+    },
+    CommandSpec {
         id: REDRAW,
         title: "Redraw",
         category: Category::View,
         keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
-        id: SAVE,
-        title: "Save",
+        id: FILE_RELOAD,
+        title: "Reload from disk",
         category: Category::File,
-        keys: &[Chord::new(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+        keys: &[],
     },
     CommandSpec {
         id: UNDO,

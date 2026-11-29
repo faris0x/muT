@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use color_eyre::Result;
 use crossterm::event::{
@@ -20,9 +20,12 @@ use crate::config::Config;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
 use crate::doc::history::{Edit, Group, History, Transaction};
+use crate::doc::outline::{self, OutlineItem};
 use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
+use crate::fs::session::{self, SavedCursor, Session};
+use crate::fs::workspace::Workspace;
 use crate::pdf;
 use crate::term;
 use crate::term::kitty;
@@ -43,6 +46,7 @@ pub enum PromptAction {
     Find,
     ReplaceQuery,
     ReplaceWhole,
+    FileFilter,
 }
 
 pub struct PaletteState {
@@ -72,12 +76,15 @@ pub enum InspectorTab {
     Problems,
     Log,
     Preview,
+    Files,
+    Outline,
 }
 
 pub struct Inspector {
     pub open: bool,
     pub tab: InspectorTab,
     pub selected: usize,
+    pub outline_selected: usize,
     pub log_scroll: usize,
 }
 
@@ -87,6 +94,7 @@ impl Default for Inspector {
             open: false,
             tab: InspectorTab::Log,
             selected: 0,
+            outline_selected: 0,
             log_scroll: 0,
         }
     }
@@ -94,7 +102,6 @@ impl Default for Inspector {
 
 const PREVIEW_ID: u32 = 100;
 const TITLE_ID: u32 = 101;
-const HIGHLIGHT_ID: u32 = 102;
 const PREVIEW_DPI: u32 = 600;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
@@ -212,6 +219,18 @@ pub struct Prompt {
     pub query: String,
 }
 
+/// An open buffer that is not the active one. The active document lives in
+/// the App's own fields so the editor code keeps a short path.
+struct OpenDocument {
+    buffer: Buffer,
+    cursor: Cursor,
+    scroll: usize,
+    anchor: Option<Cursor>,
+    goal: Option<usize>,
+    history: History,
+    stamp: Option<SystemTime>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct App {
     pub running: bool,
@@ -234,6 +253,8 @@ pub struct App {
     pub build_log: Vec<String>,
     pub preview: Preview,
     pub synctex: Option<crate::tex::synctex::SyncTex>,
+    pub workspace: Workspace,
+    pub outline: Vec<OutlineItem>,
     pub title_image: Option<Arc<crate::ui::title::TitleImage>>,
     raster_tx: Option<Sender<RasterRequest>>,
     prefetch_tx: Option<Sender<RasterRequest>>,
@@ -242,10 +263,12 @@ pub struct App {
     raster_pending: bool,
     raster_seq: u64,
     raster_wait: u64,
+    buffers: Vec<OpenDocument>,
+    active_stamp: Option<SystemTime>,
+    last_disk_check: Instant,
+    persist: bool,
     preview_placement: Option<PreviewPlacement>,
     preview_uploaded: Option<PreviewUpload>,
-    highlight_placement: Option<((u16, u16), (u16, u16))>,
-    highlight_uploaded: bool,
     title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
     title_uploaded: Option<usize>,
     title_placement: Option<u16>,
@@ -264,7 +287,8 @@ pub struct App {
 impl App {
     pub fn new(target: Option<PathBuf>) -> Self {
         let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
-        Self::with_config(target, width, height, Config::load())
+        let restore = target.is_none();
+        Self::with_session(target, width, height, Config::load(), restore, true)
     }
 
     pub fn with_size(target: Option<PathBuf>, width: u16, height: u16) -> Self {
@@ -272,25 +296,44 @@ impl App {
     }
 
     pub fn with_config(target: Option<PathBuf>, width: u16, height: u16, config: Config) -> Self {
+        Self::with_session(target, width, height, config, false, false)
+    }
+
+    fn with_session(
+        target: Option<PathBuf>,
+        width: u16,
+        height: u16,
+        config: Config,
+        restore: bool,
+        persist: bool,
+    ) -> Self {
+        let target = target.map(|path| path.canonicalize().unwrap_or(path));
         let mut buffer = Buffer::new();
         let mut message = None;
+        let target_path = target.clone();
 
         if let Some(path) = target {
-            if path.is_dir() {
-                message = Some((
-                    "Directories arrive with the workspace in phase 6".to_string(),
-                    Instant::now() + MESSAGE_TIME,
-                ));
+            let file = if path.is_dir() {
+                Workspace::discover(&path).root_file().map(PathBuf::from)
             } else {
-                match Buffer::load(&path) {
+                Some(path)
+            };
+            match file {
+                Some(file) => match Buffer::load(&file) {
                     Ok(loaded) => buffer = loaded,
                     Err(error) => {
                         message = Some((
-                            format!("Cannot open {}: {error}", path.display()),
+                            format!("Cannot open {}: {error}", file.display()),
                             Instant::now() + MESSAGE_TIME,
                         ));
-                        tracing::warn!(%error, path = %path.display(), "open failed");
+                        tracing::warn!(%error, path = %file.display(), "open failed");
                     }
+                },
+                None => {
+                    message = Some((
+                        "No LaTeX root found in that directory".to_string(),
+                        Instant::now() + MESSAGE_TIME,
+                    ));
                 }
             }
         }
@@ -332,6 +375,8 @@ impl App {
             build_log: Vec::new(),
             preview: Preview::default(),
             synctex: None,
+            workspace: Workspace::default(),
+            outline: Vec::new(),
             title_image: None,
             raster_tx: Some(raster_tx),
             prefetch_tx: Some(prefetch_tx),
@@ -340,10 +385,12 @@ impl App {
             raster_pending: false,
             raster_seq: 0,
             raster_wait: 0,
+            buffers: Vec::new(),
+            active_stamp: None,
+            last_disk_check: Instant::now(),
+            persist,
             preview_placement: None,
             preview_uploaded: None,
-            highlight_placement: None,
-            highlight_uploaded: false,
             title_rx,
             title_uploaded: None,
             title_placement: None,
@@ -361,6 +408,7 @@ impl App {
         app.history.mark_saved();
         app.rebuild_wrap();
         app.prepare();
+        app.restore_workspace(target_path.as_deref(), restore);
         app
     }
 
@@ -372,12 +420,266 @@ impl App {
         outcome
     }
 
+    fn restore_workspace(&mut self, target: Option<&std::path::Path>, restore: bool) {
+        let saved = if restore && target.is_none() {
+            session::load()
+        } else {
+            None
+        };
+        let active_path = self.buffer.path().map(PathBuf::from);
+        let mut cursor = self.cursor;
+
+        if let Some(saved) = &saved {
+            if let Some(active) = &saved.active {
+                if active.is_file() && Some(active.as_path()) != active_path.as_deref() {
+                    if let Ok(buffer) = Buffer::load(active) {
+                        self.buffer = buffer;
+                        self.history = History::new();
+                        if let Some((line, col)) = saved.cursor_for(active) {
+                            cursor = Cursor { line, col };
+                        }
+                    }
+                }
+            }
+            let active_path = self.buffer.path().map(PathBuf::from);
+            for path in &saved.open {
+                if Some(path) == active_path.as_ref() || !path.is_file() {
+                    continue;
+                }
+                if let Ok(buffer) = Buffer::load(path) {
+                    let (line, col) = saved.cursor_for(path).unwrap_or((0, 0));
+                    self.buffers.push(OpenDocument {
+                        buffer,
+                        cursor: Cursor { line, col },
+                        scroll: 0,
+                        anchor: None,
+                        goal: None,
+                        history: History::new(),
+                        stamp: stamp(path),
+                    });
+                }
+            }
+        }
+
+        self.cursor = cursor;
+        let active_path = self.buffer.path().map(PathBuf::from);
+        let mut workspace = match &active_path {
+            Some(path) => Workspace::discover(path),
+            None => Workspace::default(),
+        };
+        if let Some(saved) = &saved {
+            if let Some(root) = &saved.root_file {
+                if root.is_file() {
+                    workspace.set_root(root);
+                }
+            }
+            workspace.restore_expanded(saved.expanded.clone());
+            if let Some((line, col)) = active_path
+                .as_deref()
+                .and_then(|path| saved.cursor_for(path))
+            {
+                self.cursor = Cursor { line, col };
+            }
+        }
+        self.workspace = workspace;
+        self.active_stamp = active_path.as_deref().and_then(stamp);
+        self.last_disk_check = Instant::now();
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.rebuild_outline();
+    }
+
+    fn stash_active(&mut self) -> OpenDocument {
+        OpenDocument {
+            buffer: std::mem::take(&mut self.buffer),
+            cursor: self.cursor,
+            scroll: self.scroll,
+            anchor: self.anchor,
+            goal: self.goal,
+            history: std::mem::take(&mut self.history),
+            stamp: self.active_stamp.take(),
+        }
+    }
+
+    fn apply_document(&mut self, document: OpenDocument) {
+        self.buffer = document.buffer;
+        self.cursor = document.cursor;
+        self.scroll = document.scroll;
+        self.anchor = document.anchor;
+        self.goal = document.goal;
+        self.history = document.history;
+        self.active_stamp = document.stamp;
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.prepare();
+        self.dirty = true;
+    }
+
+    fn open_document(&mut self, path: &std::path::Path, line: Option<usize>) {
+        if self.buffer.path() == Some(path) {
+            if let Some(line) = line {
+                self.cursor.line = line.min(self.buffer.line_count().saturating_sub(1));
+                self.cursor.col = 0;
+                self.ensure_visible();
+                self.dirty = true;
+            }
+            return;
+        }
+
+        let document = if let Some(index) = self
+            .buffers
+            .iter()
+            .position(|document| document.buffer.path() == Some(path))
+        {
+            self.buffers.remove(index)
+        } else {
+            match Buffer::load(path) {
+                Ok(buffer) => OpenDocument {
+                    buffer,
+                    cursor: Cursor::new(),
+                    scroll: 0,
+                    anchor: None,
+                    goal: None,
+                    history: History::new(),
+                    stamp: stamp(path),
+                },
+                Err(error) => {
+                    self.set_message(format!("Cannot open {}: {error}", path.display()));
+                    return;
+                }
+            }
+        };
+
+        let previous = self.stash_active();
+        self.buffers.push(previous);
+        self.apply_document(document);
+        if let Some(line) = line {
+            self.cursor.line = line.min(self.buffer.line_count().saturating_sub(1));
+            self.cursor.col = 0;
+            self.ensure_visible();
+        }
+        self.workspace.expand_to(path);
+        self.rebuild_outline();
+        self.save_session();
+    }
+
+    fn save_session(&mut self) {
+        if !self.persist {
+            return;
+        }
+        let active = self.buffer.path().map(PathBuf::from);
+        let mut cursors = Vec::new();
+        if let Some(path) = &active {
+            cursors.push(SavedCursor {
+                path: path.clone(),
+                line: self.cursor.line,
+                col: self.cursor.col,
+            });
+        }
+        for document in &self.buffers {
+            if let Some(path) = document.buffer.path() {
+                cursors.push(SavedCursor {
+                    path: path.to_path_buf(),
+                    line: document.cursor.line,
+                    col: document.cursor.col,
+                });
+            }
+        }
+        let session = Session {
+            root_file: self.workspace.root_file().map(PathBuf::from),
+            active,
+            open: self
+                .buffers
+                .iter()
+                .filter_map(|document| document.buffer.path().map(PathBuf::from))
+                .collect(),
+            cursors,
+            expanded: self.workspace.expanded().cloned().collect(),
+        };
+        if let Err(error) = session::save(&session) {
+            self.set_message(format!("Session not saved: {error}"));
+        }
+    }
+
+    fn rebuild_outline(&mut self) {
+        let active = self.buffer.path().map(PathBuf::from);
+        let mut items = Vec::new();
+        for path in self.workspace.deps() {
+            if Some(path) == active.as_ref() {
+                items.extend(outline::scan(path, &self.buffer.text()));
+            } else if let Ok(text) = std::fs::read_to_string(path) {
+                items.extend(outline::scan(path, &text));
+            }
+        }
+        if items.is_empty() {
+            if let Some(path) = &active {
+                items.extend(outline::scan(path, &self.buffer.text()));
+            }
+        }
+        self.outline = items;
+        let len = self.outline.len();
+        if self.inspector.outline_selected >= len {
+            self.inspector.outline_selected = len.saturating_sub(1);
+        }
+    }
+
+    fn check_disk(&mut self) {
+        let mut note = None;
+        if let Some(path) = self.buffer.path().map(PathBuf::from) {
+            let current = stamp(&path);
+            if current != self.active_stamp {
+                if self.buffer.modified() {
+                    note = Some(format!(
+                        "{} changed on disk; save or reload",
+                        self.buffer.display_name()
+                    ));
+                } else if let Ok(buffer) = Buffer::load(&path) {
+                    self.buffer = buffer;
+                    self.history = History::new();
+                    clamp_cursor(&self.buffer, &mut self.cursor);
+                    self.rebuild_wrap();
+                    self.ensure_visible();
+                    self.schedule_build();
+                    note = Some(format!("Reloaded {}", self.buffer.display_name()));
+                }
+                self.active_stamp = current;
+            }
+        }
+        for document in &mut self.buffers {
+            let Some(path) = document.buffer.path().map(PathBuf::from) else {
+                continue;
+            };
+            let current = stamp(&path);
+            if current != document.stamp {
+                if document.buffer.modified() {
+                    note = Some(format!(
+                        "{} changed on disk; save or reload",
+                        document.buffer.display_name()
+                    ));
+                } else if let Ok(buffer) = Buffer::load(&path) {
+                    document.buffer = buffer;
+                    document.history = History::new();
+                    clamp_cursor(&document.buffer, &mut document.cursor);
+                    note = Some(format!("Reloaded {}", document.buffer.display_name()));
+                }
+                document.stamp = current;
+            }
+        }
+        if let Some(note) = note {
+            self.set_message(note);
+        }
+    }
+
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
             self.tick_build();
             self.poll_preview();
             self.poll_title();
+            if self.last_disk_check.elapsed() > Duration::from_millis(600) {
+                self.last_disk_check = Instant::now();
+                self.check_disk();
+            }
             if self.dirty {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
@@ -406,6 +708,7 @@ impl App {
                 }
             }
         }
+        self.save_session();
         Ok(())
     }
 
@@ -416,7 +719,6 @@ impl App {
         // placements are stale. Upload again on the next frame.
         self.preview_placement = None;
         self.preview_uploaded = None;
-        self.highlight_placement = None;
         self.title_placement = None;
         self.title_uploaded = None;
         self.rebuild_wrap();
@@ -500,6 +802,7 @@ impl App {
             commands::QUIT => self.running = false,
             commands::REDRAW => self.dirty = true,
             commands::SAVE => self.save(),
+            commands::FILE_RELOAD => self.reload_active(),
             commands::UNDO => self.undo(),
             commands::REDO => self.redo(),
             commands::SELECT_ALL => self.select_all(),
@@ -516,6 +819,8 @@ impl App {
             commands::INSPECTOR_PROBLEMS => self.show_inspector(InspectorTab::Problems),
             commands::INSPECTOR_LOG => self.show_inspector(InspectorTab::Log),
             commands::INSPECTOR_PREVIEW => self.show_inspector(InspectorTab::Preview),
+            commands::INSPECTOR_FILES => self.show_inspector(InspectorTab::Files),
+            commands::INSPECTOR_OUTLINE => self.show_inspector(InspectorTab::Outline),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
             commands::NEWLINE => {
                 let indent = self.current_indent();
@@ -588,8 +893,11 @@ impl App {
         self.inspector.open = true;
         self.inspector.tab = tab;
         self.focus = Focus::Inspector;
-        if tab == InspectorTab::Preview {
-            self.request_preview();
+        match tab {
+            InspectorTab::Preview => self.request_preview(),
+            InspectorTab::Files => self.workspace.refresh(),
+            InspectorTab::Outline => self.rebuild_outline(),
+            InspectorTab::Problems | InspectorTab::Log => {}
         }
         self.rebuild_wrap();
         self.ensure_visible();
@@ -625,6 +933,20 @@ impl App {
                     (self.inspector.selected + 1).min(len - 1)
                 };
             }
+            InspectorTab::Files => self.workspace.select(up),
+            InspectorTab::Outline => {
+                let len = self.outline.len();
+                if len == 0 {
+                    return;
+                }
+                if up {
+                    self.inspector.outline_selected =
+                        self.inspector.outline_selected.saturating_sub(1);
+                } else {
+                    self.inspector.outline_selected =
+                        (self.inspector.outline_selected + 1).min(len - 1);
+                }
+            }
             InspectorTab::Preview => {}
             InspectorTab::Log => {
                 self.inspector.log_scroll = if up {
@@ -643,17 +965,96 @@ impl App {
     }
 
     fn inspector_enter(&mut self) {
-        if self.inspector.tab != InspectorTab::Problems {
-            return;
+        match self.inspector.tab {
+            InspectorTab::Problems => {
+                let Some(problem) = self.problems.get(self.inspector.selected) else {
+                    return;
+                };
+                let line = problem.line.min(self.buffer.line_count().saturating_sub(1));
+                self.cursor = Cursor { line, col: 0 };
+                self.focus = Focus::Editor;
+                self.goal = None;
+                self.ensure_visible();
+            }
+            InspectorTab::Files => {
+                let Some(entry) = self.workspace.selected_entry().cloned() else {
+                    return;
+                };
+                if entry.is_dir {
+                    self.workspace.toggle(&entry.path);
+                } else {
+                    self.open_document(&entry.path, None);
+                }
+            }
+            InspectorTab::Outline => {
+                let Some(item) = self.outline.get(self.inspector.outline_selected).cloned() else {
+                    return;
+                };
+                self.open_document(&item.file, Some(item.line));
+                self.focus = Focus::Editor;
+                self.ensure_visible();
+            }
+            InspectorTab::Log | InspectorTab::Preview => {}
         }
-        let Some(problem) = self.problems.get(self.inspector.selected) else {
-            return;
+    }
+
+    fn file_action(&mut self, key: KeyCode) -> bool {
+        let Some(entry) = self.workspace.selected_entry().cloned() else {
+            return false;
         };
-        let line = problem.line.min(self.buffer.line_count().saturating_sub(1));
-        self.cursor = Cursor { line, col: 0 };
-        self.focus = Focus::Editor;
-        self.goal = None;
-        self.ensure_visible();
+        match key {
+            KeyCode::Char('r') => {
+                let is_document = std::fs::read_to_string(&entry.path).is_ok_and(|text| {
+                    text.lines()
+                        .any(|line| line.trim_start().starts_with("\\documentclass"))
+                });
+                if entry.is_dir || entry.path.extension().is_none_or(|ext| ext != "tex") {
+                    self.set_message("Select a .tex file");
+                } else if !is_document {
+                    self.set_message("That file has no \\documentclass");
+                } else if entry.is_root_file {
+                    self.set_message("Already the root");
+                } else {
+                    self.workspace.set_root(&entry.path);
+                    self.rebuild_outline();
+                    self.save_session();
+                    self.set_message(format!(
+                        "Root: {}",
+                        self.workspace
+                            .root_file()
+                            .and_then(|path| path.file_name())
+                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+                    ));
+                }
+                true
+            }
+            KeyCode::Char('f') => {
+                self.open_prompt(PromptAction::FileFilter, "Filter: ");
+                true
+            }
+            KeyCode::Right => {
+                if entry.is_dir && !self.workspace_contains_expanded(&entry.path) {
+                    self.workspace.toggle(&entry.path);
+                }
+                true
+            }
+            KeyCode::Left => {
+                if entry.is_dir && self.workspace_contains_expanded(&entry.path) {
+                    self.workspace.toggle(&entry.path);
+                } else {
+                    self.workspace
+                        .expand_to(entry.path.parent().unwrap_or(&entry.path));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn workspace_contains_expanded(&self, path: &std::path::Path) -> bool {
+        self.workspace
+            .expanded()
+            .any(|directory| directory.as_path() == path)
     }
 
     fn build(&mut self, manual: bool) {
@@ -663,14 +1064,40 @@ impl App {
             }
             return;
         }
-        let Some(path) = self.buffer.path().map(std::path::Path::to_path_buf) else {
+        let active = self.buffer.path().map(std::path::Path::to_path_buf);
+        let root = self
+            .workspace
+            .root_file()
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| active.clone());
+        let Some(path) = root else {
             if manual {
                 self.set_message("Save the document before building");
             }
             return;
         };
 
-        let text = self.buffer.text();
+        let text = if active.as_deref() == Some(path.as_path()) {
+            self.buffer.text()
+        } else {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    self.set_message(format!("Cannot read {}: {error}", path.display()));
+                    return;
+                }
+            }
+        };
+        if active.as_deref() != Some(path.as_path())
+            && (self.buffer.modified()
+                || self
+                    .buffers
+                    .iter()
+                    .any(|document| document.buffer.modified()))
+        {
+            self.set_message("Save the included files before rebuilding");
+            return;
+        }
         let Some(tx) = &self.build_tx else {
             self.set_message("The build worker is not running");
             return;
@@ -694,7 +1121,7 @@ impl App {
         if !self.config.build.auto {
             return;
         }
-        if self.buffer.path().is_none() {
+        if self.buffer.path().is_none() && self.workspace.root_file().is_none() {
             return;
         }
         self.build_due = Some(Instant::now() + Duration::from_millis(self.config.build.delay_ms));
@@ -820,6 +1247,9 @@ impl App {
         {
             return false;
         }
+        if self.inspector.tab == InspectorTab::Files && self.file_action(key.code) {
+            return true;
+        }
         if self.inspector.tab == InspectorTab::Preview {
             match key.code {
                 KeyCode::Char('+' | '=') => self.preview_zoom(1.25),
@@ -885,23 +1315,23 @@ impl App {
         let Some((file, line)) = synctex.inverse(self.preview.page, x, y) else {
             return;
         };
-        let same = self
+        if self
             .buffer
             .path()
-            .is_some_and(|path| same_path(path, &file));
-        if same {
+            .is_none_or(|path| !same_path(path, &file))
+        {
+            self.open_document(&file, Some(line));
+        } else {
             self.cursor = Cursor {
                 line: line.min(self.buffer.line_count().saturating_sub(1)),
                 col: 0,
             };
-            self.focus = Focus::Editor;
-            self.goal = None;
-            self.anchor = None;
-            self.set_message(format!("Line {}", line + 1));
-            self.ensure_visible();
-        } else {
-            self.set_message(format!("Source is in {}", file.display()));
         }
+        self.focus = Focus::Editor;
+        self.goal = None;
+        self.anchor = None;
+        self.set_message(format!("Line {}", line + 1));
+        self.ensure_visible();
         self.dirty = true;
     }
 
@@ -1114,7 +1544,6 @@ impl App {
             if self.preview_placement.take().is_some() {
                 kitty::delete_placement(out, PREVIEW_ID)?;
             }
-            self.clear_highlight(out)?;
             return Ok(());
         }
         let Some(image) = self.preview.image.clone() else {
@@ -1122,12 +1551,10 @@ impl App {
         };
         let rect = crate::ui::preview_rect(self);
         if rect.width < 2 || rect.height < 2 {
-            self.clear_highlight(out)?;
             return Ok(());
         }
         let placement = self.preview_geometry(&image, rect);
         if self.preview_placement == Some(placement) {
-            self.present_highlight(out, &image, placement)?;
             return Ok(());
         }
         kitty::delete_placement(out, PREVIEW_ID)?;
@@ -1144,104 +1571,7 @@ impl App {
             placement.at,
         )?;
         self.preview_placement = Some(placement);
-        self.present_highlight(out, &image, placement)?;
         Ok(())
-    }
-
-    /// A translucent band over the source block for the cursor line.
-    fn present_highlight(
-        &mut self,
-        out: &mut impl Write,
-        image: &PreviewImage,
-        placement: PreviewPlacement,
-    ) -> std::io::Result<()> {
-        let Some(rect) = self.cursor_rect(image) else {
-            tracing::trace!(
-                line = self.cursor.line,
-                path = ?self.buffer.path(),
-                page = image.page,
-                "no cursor rect"
-            );
-            self.clear_highlight(out)?;
-            return Ok(());
-        };
-        let Some((cells, at)) = Self::highlight_cells(image, placement, rect) else {
-            self.clear_highlight(out)?;
-            return Ok(());
-        };
-        if self.highlight_placement == Some((cells, at)) {
-            return Ok(());
-        }
-        if !self.highlight_uploaded {
-            kitty::upload(out, HIGHLIGHT_ID, &pdf::solid_png([255, 184, 76, 72]))?;
-            self.highlight_uploaded = true;
-        }
-        self.clear_highlight(out)?;
-        kitty::place_at(out, HIGHLIGHT_ID, (0, 0, 4, 4), cells, at, 2)?;
-        self.highlight_placement = Some((cells, at));
-        Ok(())
-    }
-
-    fn clear_highlight(&mut self, out: &mut impl Write) -> std::io::Result<()> {
-        if self.highlight_placement.take().is_some() {
-            kitty::delete_placement(out, HIGHLIGHT_ID)?;
-        }
-        Ok(())
-    }
-
-    fn cursor_rect(&self, image: &PreviewImage) -> Option<crate::tex::synctex::PageRect> {
-        let synctex = self.synctex.as_ref()?;
-        let path = self.buffer.path()?;
-        let rects = synctex.forward(path, self.cursor.line);
-        rects.iter().find(|rect| rect.page == image.page).copied()
-    }
-
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
-    fn highlight_cells(
-        image: &PreviewImage,
-        placement: PreviewPlacement,
-        rect: crate::tex::synctex::PageRect,
-    ) -> Option<((u16, u16), (u16, u16))> {
-        if image.page_width <= 0.0 || image.page_height <= 0.0 {
-            return None;
-        }
-        let scale_x = image.width as f32 / image.page_width;
-        let scale_y = image.height as f32 / image.page_height;
-        let x0 = rect.x * scale_x - placement.source.0 as f32;
-        let y0 = rect.y * scale_y - placement.source.1 as f32;
-        let x1 = (rect.x + rect.width) * scale_x - placement.source.0 as f32;
-        let y1 = (rect.y + rect.height) * scale_y - placement.source.1 as f32;
-
-        let source_width = placement.source.2 as f32;
-        let source_height = placement.source.3 as f32;
-        let left = x0.clamp(0.0, source_width);
-        let right = x1.clamp(0.0, source_width);
-        let top = y0.clamp(0.0, source_height);
-        let bottom = y1.clamp(0.0, source_height);
-        if right <= left || bottom <= top {
-            return None;
-        }
-
-        let (columns, rows) = placement.cells;
-        let cell_x = f32::from(columns) / source_width;
-        let cell_y = f32::from(rows) / source_height;
-        let at_x = placement.at.0 + (left * cell_x).floor() as u16;
-        let at_y = placement.at.1 + (top * cell_y).floor() as u16;
-        let width = ((right - left) * cell_x).ceil().max(1.0) as u16;
-        let height = ((bottom - top) * cell_y).ceil().max(1.0) as u16;
-        let max_x = placement.at.0.saturating_add(columns).saturating_sub(1);
-        let max_y = placement.at.1.saturating_add(rows).saturating_sub(1);
-        Some((
-            (
-                width.min(max_x.saturating_sub(at_x) + 1).max(1),
-                height.min(max_y.saturating_sub(at_y) + 1).max(1),
-            ),
-            (at_x.min(max_x), at_y.min(max_y)),
-        ))
     }
 
     #[allow(
@@ -1519,6 +1849,9 @@ impl App {
                 } else {
                     self.set_message(format!("Replaced {count}"));
                 }
+            }
+            PromptAction::FileFilter => {
+                self.workspace.set_filter(prompt.input);
             }
         }
     }
@@ -1825,9 +2158,45 @@ impl App {
             Ok(()) => {
                 self.history.mark_saved();
                 self.buffer.set_modified(false);
+                if let Some(path) = self.buffer.path() {
+                    self.active_stamp = stamp(path);
+                }
+                self.workspace.refresh();
+                self.rebuild_outline();
+                self.save_session();
+                if self
+                    .workspace
+                    .root_file()
+                    .is_some_and(|root| self.buffer.path().is_some_and(|path| path != root))
+                {
+                    self.schedule_build();
+                }
                 self.set_message("Saved");
             }
             Err(error) => self.set_message(format!("Cannot save: {error}")),
+        }
+    }
+
+    fn reload_active(&mut self) {
+        let Some(path) = self.buffer.path().map(PathBuf::from) else {
+            self.set_message("No file to reload");
+            return;
+        };
+        match Buffer::load(&path) {
+            Ok(buffer) => {
+                self.buffer = buffer;
+                self.history = History::new();
+                clamp_cursor(&self.buffer, &mut self.cursor);
+                self.anchor = None;
+                self.active_stamp = stamp(&path);
+                self.rebuild_wrap();
+                self.ensure_visible();
+                self.prepare();
+                self.schedule_build();
+                self.set_message(format!("Reloaded {}", self.buffer.display_name()));
+                self.dirty = true;
+            }
+            Err(error) => self.set_message(format!("Cannot reload: {error}")),
         }
     }
 
@@ -1956,7 +2325,7 @@ impl App {
             return 0;
         }
         let max = self.width.saturating_sub(40);
-        let desired = (self.width * 38 / 100).max(30);
+        let desired = (self.width * 38 / 100).max(36);
         desired.min(max).min(90)
     }
 
@@ -2201,6 +2570,16 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
+fn stamp(path: &std::path::Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+fn clamp_cursor(buffer: &Buffer, cursor: &mut Cursor) {
+    cursor.line = cursor.line.min(buffer.line_count().saturating_sub(1));
+    let width = buffer.line_str(cursor.line).chars().count();
+    cursor.col = cursor.col.min(width);
+}
+
 fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
     left == right
         || match (left.canonicalize(), right.canonicalize()) {
@@ -2224,6 +2603,8 @@ fn is_global(id: &str) -> bool {
             | commands::INSPECTOR_PROBLEMS
             | commands::INSPECTOR_LOG
             | commands::INSPECTOR_PREVIEW
+            | commands::INSPECTOR_FILES
+            | commands::INSPECTOR_OUTLINE
     )
 }
 
@@ -2775,43 +3156,6 @@ mod tests {
     }
 
     #[test]
-    fn highlight_maps_a_page_rect_to_cells() {
-        let image = PreviewImage {
-            png: Arc::new(vec![0; 8]),
-            width: 800,
-            height: 1000,
-            page_width: 595.0,
-            page_height: 842.0,
-            page: 0,
-            scale: RasterScale::Full,
-            night: false,
-        };
-        let placement = PreviewPlacement {
-            upload: PreviewUpload {
-                page: 0,
-                scale: RasterScale::Full,
-                night: false,
-                length: 8,
-            },
-            source: (0, 0, 800, 1000),
-            cells: (40, 50),
-            at: (50, 2),
-        };
-        let rect = crate::tex::synctex::PageRect {
-            page: 0,
-            x: 100.0,
-            y: 200.0,
-            width: 200.0,
-            height: 10.0,
-        };
-        let ((width, height), (column, row)) =
-            App::highlight_cells(&image, placement, rect).expect("a rectangle");
-        assert!(width >= 1 && height >= 1);
-        assert!((50..90).contains(&column));
-        assert!((2..52).contains(&row));
-    }
-
-    #[test]
     fn preview_geometry_fits_the_page_and_crops_when_zoomed() {
         let mut app = App::with_size(None, 120, 40);
         let image = PreviewImage {
@@ -2918,6 +3262,84 @@ mod tests {
         // The same page does not schedule the neighbours twice.
         app.prefetch_preview();
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn reloads_a_clean_buffer_when_disk_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mut-disk-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "\\documentclass{article}\nOne\n").unwrap();
+        let mut app = App::with_size(Some(path.clone()), 80, 24);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "\\documentclass{article}\nTwo\n").unwrap();
+
+        app.check_disk();
+        assert!(app.buffer.text().contains("Two"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_a_dirty_buffer_when_disk_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mut-dirty-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "\\documentclass{article}\nOne\n").unwrap();
+        let mut app = App::with_size(Some(path.clone()), 80, 24);
+        app.handle_key(key(KeyCode::Char('x')));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&path, "\\documentclass{article}\nTwo\n").unwrap();
+
+        app.check_disk();
+        assert!(app.buffer.text().starts_with('x'));
+        assert!(app
+            .message()
+            .is_some_and(|message| message.contains("changed on disk")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switches_between_open_documents() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper");
+        let paper = dir.join("paper.tex");
+        let intro = dir.join("sections/intro.tex");
+        let mut app = App::with_size(Some(paper.clone()), 120, 30);
+
+        app.open_document(&intro, Some(2));
+        assert_eq!(app.buffer.path(), Some(intro.as_path()));
+        assert_eq!(app.cursor.line, 2);
+        assert_eq!(app.buffers.len(), 1);
+        assert_eq!(app.buffers[0].buffer.path(), Some(paper.as_path()));
+
+        app.open_document(&paper, None);
+        assert_eq!(app.buffer.path(), Some(paper.as_path()));
+        assert_eq!(app.buffers[0].buffer.path(), Some(intro.as_path()));
+    }
+
+    #[test]
+    fn outline_covers_the_root_dependencies() {
+        let paper = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_size(Some(paper), 120, 30);
+        app.rebuild_outline();
+        assert!(!app.outline.is_empty());
+        assert!(app
+            .outline
+            .iter()
+            .any(|item| item.title.contains("Introduction")));
     }
 
     #[test]

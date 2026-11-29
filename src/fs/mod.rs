@@ -3,3 +3,6 @@
 
 //! Workspace model: roots, dependency graph, file tree and file watching.
 //! Implemented in phase 6.
+
+pub mod session;
+pub mod workspace;
