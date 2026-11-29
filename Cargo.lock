@@ -1410,6 +1410,7 @@ dependencies = [
  "pretty_assertions",
  "ratatui",
  "ropey",
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",

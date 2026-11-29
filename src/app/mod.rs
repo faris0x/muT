@@ -89,8 +89,8 @@ impl Default for Inspector {
 
 const PREVIEW_ID: u32 = 100;
 const TITLE_ID: u32 = 101;
-const PREVIEW_DPI: u32 = 200;
-const PREVIEW_DPI_FAST: u32 = 120;
+const PREVIEW_DPI: u32 = 300;
+const PREVIEW_DPI_FAST: u32 = 150;
 
 pub struct PreviewImage {
     pub png: Arc<Vec<u8>>,
@@ -357,6 +357,12 @@ impl App {
     pub fn resize(&mut self, width: u16, height: u16) {
         self.width = width;
         self.height = height;
+        // A font-size change or a resize clears the terminal's images, and the
+        // placements are stale. Upload again on the next frame.
+        self.preview_placement = None;
+        self.preview_uploaded = None;
+        self.title_placement = None;
+        self.title_uploaded = None;
         self.rebuild_wrap();
         self.ensure_visible();
         self.prepare();
@@ -910,8 +916,9 @@ impl App {
         image: &PreviewImage,
         rect: ratatui::layout::Rect,
     ) -> PreviewPlacement {
-        const CELL_WIDTH: f32 = 8.0;
-        const CELL_HEIGHT: f32 = 16.0;
+        let (cell_width, cell_height) = crate::term::cell_size();
+        let cell_width = f32::from(cell_width.max(1));
+        let cell_height = f32::from(cell_height.max(1));
         let zoom = self.preview.zoom.max(1.0);
         let source_width = ((image.width as f32) / zoom).round().max(1.0);
         let source_height = ((image.height as f32) / zoom).round().max(1.0);
@@ -924,10 +931,10 @@ impl App {
         let pane_width = f32::from(rect.width);
         let pane_height = f32::from(rect.height);
         let mut columns = pane_width;
-        let mut rows = columns * (source_height / source_width) * (CELL_WIDTH / CELL_HEIGHT);
+        let mut rows = columns * (source_height / source_width) * (cell_width / cell_height);
         if rows > pane_height {
             rows = pane_height;
-            columns = rows * (source_width / source_height) * (CELL_HEIGHT / CELL_WIDTH);
+            columns = rows * (source_width / source_height) * (cell_height / cell_width);
         }
         let columns = columns.round().clamp(1.0, pane_width).max(1.0) as u16;
         let rows = rows.round().clamp(1.0, pane_height).max(1.0) as u16;
@@ -966,9 +973,12 @@ impl App {
         let Some(image) = self.title_image.clone() else {
             return Ok(());
         };
+        let (cell_width, cell_height) = crate::term::cell_size();
         let aspect = image.width as f32 / image.height.max(1) as f32;
         let max = f32::from(self.width.saturating_sub(2)).max(4.0);
-        let columns = (aspect * 2.0).round().clamp(4.0, max) as u16;
+        let columns = (aspect * (f32::from(cell_height) / f32::from(cell_width.max(1))))
+            .round()
+            .clamp(4.0, max) as u16;
         if self.title_placement == Some(columns) {
             return Ok(());
         }
@@ -1747,6 +1757,7 @@ fn is_global(id: &str) -> bool {
             | commands::FOCUS_INSPECTOR
             | commands::INSPECTOR_PROBLEMS
             | commands::INSPECTOR_LOG
+            | commands::INSPECTOR_PREVIEW
     )
 }
 
@@ -2320,6 +2331,31 @@ mod tests {
         app.preview.pan = (1.0, 1.0);
         let zoomed = app.preview_geometry(app.preview.image.as_ref().unwrap(), rect);
         assert_eq!(zoomed.source, (400, 500, 400, 500));
+    }
+
+    #[test]
+    fn inspector_tabs_switch_repeatedly() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+        let mut app = App::with_size(Some(path), 120, 30);
+        let alt = |ch: char| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT);
+
+        app.handle_key(alt('3'));
+        assert_eq!(app.inspector.tab, InspectorTab::Preview);
+        app.handle_key(alt('2'));
+        assert_eq!(app.inspector.tab, InspectorTab::Log);
+        app.handle_key(alt('3'));
+        assert_eq!(app.inspector.tab, InspectorTab::Preview);
+        app.handle_key(alt('1'));
+        assert_eq!(app.inspector.tab, InspectorTab::Problems);
+        app.handle_key(alt('3'));
+        assert_eq!(app.inspector.tab, InspectorTab::Preview);
+
+        app.handle_key(key(KeyCode::F(2)));
+        assert_eq!(app.inspector.tab, InspectorTab::Problems);
+        app.handle_key(key(KeyCode::F(3)));
+        assert_eq!(app.inspector.tab, InspectorTab::Log);
+        app.handle_key(key(KeyCode::F(4)));
+        assert_eq!(app.inspector.tab, InspectorTab::Preview);
     }
 
     #[test]

@@ -33,9 +33,10 @@ typeset by PhiTeX and cached.
 | `Ctrl+Space` | Toggle the inspector |
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
 | `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
+| `F2` / `F3` / `F4` | Inspector: problems / log / preview |
 | `+` / `-` / `0` | Zoom in / out / fit (preview) |
 | `n` / `p` | Next / previous page (preview) |
-| `h` `j` `k` `l` | Pan (preview, when zoomed) |
+| Arrow keys | Pan (preview, when zoomed) |
 | `i` | Invert the page (preview) |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |

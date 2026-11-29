@@ -23,6 +23,7 @@ flate2 = "1"
 hayro = "0.9"
 png = "0.17"
 ratatui = "0.30"
+rustix = { version = "1", features = ["event", "stdio", "time"] }
 serde = { version = "1", features = ["derive"] }
 signal-hook = "0.3"
 tracing = "0.1"

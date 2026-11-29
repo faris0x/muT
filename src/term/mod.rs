@@ -27,6 +27,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static CELL_SIZE: std::sync::OnceLock<(u16, u16)> = std::sync::OnceLock::new();
 
 /// Owns the terminal for the lifetime of the app. Dropping it restores
 /// everything that was changed on entry.
@@ -46,6 +47,10 @@ impl TerminalGuard {
             EnableBracketedPaste,
             cursor::Hide
         )?;
+
+        if kitty::available() {
+            query_cell_size(&mut out);
+        }
 
         // Some environments report no size at all, for example a bare pty.
         // A fixed viewport keeps the app usable instead of failing at startup.
@@ -94,6 +99,51 @@ pub fn restore() {
     let _ = execute!(out, LeaveAlternateScreen, cursor::Show);
     let _ = disable_raw_mode();
     let _ = out.flush();
+}
+
+/// The terminal cell in pixels, when the terminal reported it. Falls back to
+/// a common monospace cell.
+pub fn cell_size() -> (u16, u16) {
+    *CELL_SIZE.get().unwrap_or(&(8, 16))
+}
+
+/// Ask Kitty for the cell size in pixels (`CSI 16 t`). The reply is read
+/// before the event loop starts, so no input is stolen.
+fn query_cell_size(out: &mut impl std::io::Write) {
+    let _ = out.write_all(b"\x1b[16t");
+    let _ = out.flush();
+
+    let stdin = rustix::stdio::stdin();
+    let mut fds = [rustix::event::PollFd::new(
+        &stdin,
+        rustix::event::PollFlags::IN,
+    )];
+    let timeout = rustix::time::Timespec {
+        tv_sec: 0,
+        tv_nsec: 200_000_000,
+    };
+    if rustix::event::poll(&mut fds, Some(&timeout)).unwrap_or(0) == 0 {
+        return;
+    }
+
+    let mut buffer = [0u8; 64];
+    let Ok(read) = rustix::io::read(stdin, &mut buffer) else {
+        return;
+    };
+    let reply = String::from_utf8_lossy(&buffer[..read]);
+    let Some(rest) = reply.split("[6;").nth(1) else {
+        return;
+    };
+    let Some(body) = rest.split('t').next() else {
+        return;
+    };
+    let mut parts = body.split(';');
+    let (Some(height), Some(width)) = (parts.next(), parts.next()) else {
+        return;
+    };
+    if let (Ok(height), Ok(width)) = (height.parse::<u16>(), width.parse::<u16>()) {
+        let _ = CELL_SIZE.set((width, height));
+    }
 }
 
 /// Alias used by the panic hook, where the terminal must be restored before

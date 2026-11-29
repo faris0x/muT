@@ -142,19 +142,28 @@ pub static REGISTRY: &[CommandSpec] = &[
         id: INSPECTOR_PROBLEMS,
         title: "Inspector: problems",
         category: Category::View,
-        keys: &[Chord::new(KeyCode::Char('1'), KeyModifiers::ALT)],
+        keys: &[
+            Chord::new(KeyCode::Char('1'), KeyModifiers::ALT),
+            Chord::new(KeyCode::F(2), KeyModifiers::NONE),
+        ],
     },
     CommandSpec {
         id: INSPECTOR_LOG,
         title: "Inspector: log",
         category: Category::View,
-        keys: &[Chord::new(KeyCode::Char('2'), KeyModifiers::ALT)],
+        keys: &[
+            Chord::new(KeyCode::Char('2'), KeyModifiers::ALT),
+            Chord::new(KeyCode::F(3), KeyModifiers::NONE),
+        ],
     },
     CommandSpec {
         id: INSPECTOR_PREVIEW,
         title: "Inspector: preview",
         category: Category::View,
-        keys: &[Chord::new(KeyCode::Char('3'), KeyModifiers::ALT)],
+        keys: &[
+            Chord::new(KeyCode::Char('3'), KeyModifiers::ALT),
+            Chord::new(KeyCode::F(4), KeyModifiers::NONE),
+        ],
     },
     CommandSpec {
         id: REDRAW,

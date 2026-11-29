@@ -63,7 +63,7 @@ pub fn delete_image(out: &mut impl Write, id: u32) -> io::Result<()> {
 
 /// Delete placement 1 of image `id`.
 pub fn delete_placement(out: &mut impl Write, id: u32) -> io::Result<()> {
-    write!(out, "\x1b_Ga=d,d=p,i={id},p=1,q=2\x1b\\")
+    write!(out, "\x1b_Ga=d,d=i,i={id},p=1,q=2\x1b\\")
 }
 
 /// Place image `id` at cell `at`, showing the source rectangle

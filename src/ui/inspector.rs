@@ -67,7 +67,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let hint = match app.inspector.tab {
         InspectorTab::Problems => " j/k select  Enter jump  Esc editor",
         InspectorTab::Log => " j/k scroll  Esc editor",
-        InspectorTab::Preview => " +/- zoom  n/p page  hjkl pan  i invert  Esc",
+        InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  i invert  Esc",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
