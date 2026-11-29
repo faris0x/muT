@@ -8,7 +8,7 @@ use mu_t::{app::App, cli, logging, term};
 
 fn main() -> Result<()> {
     color_eyre::install()?;
-    let log_path = logging::init()?;
+    logging::init()?;
     install_panic_hook();
     term::signals::install()?;
 
@@ -26,14 +26,14 @@ fn main() -> Result<()> {
     }
 
     let target: Option<PathBuf> = args.target;
-    App::new(target, log_path).run()
+    App::new(target).run()
 }
 
 /// Enter the terminal, draw one frame, then panic on purpose. The check script
 /// uses this to prove that the panic hook restores the screen.
 fn selftest_panic() -> Result<()> {
     let (_guard, mut tui) = term::TerminalGuard::enter()?;
-    let app = App::new(None, PathBuf::from("selftest"));
+    let app = App::new(None);
     tui.draw(|frame| mu_t::ui::render(&app, frame))?;
     panic!("deliberate panic for the terminal restore check");
 }

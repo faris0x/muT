@@ -24,7 +24,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Document and text layers, used from phase 1 onward.
-ropey = "2.0.0-beta.1"
+ropey = { version = "2.0.0-beta.1", features = ["metric_chars"] }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 

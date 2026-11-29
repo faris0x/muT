@@ -11,40 +11,53 @@ use crate::app::App;
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
-    let right = "Ctrl+Q quit ";
+    let right = format!(
+        "Ln {}:{}   {}%   Ctrl+Q ",
+        app.cursor.line + 1,
+        app.cursor.col + 1,
+        app.position_percent()
+    );
     let right_width = u16::try_from(right.chars().count()).unwrap_or(u16::MAX);
 
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Min(1), Constraint::Length(right_width)]).areas(area);
 
-    let left = Line::from(vec![
+    let base = Style::default().bg(theme.border);
+
+    let mut spans = vec![
         Span::styled(
             " NORMAL ",
             Style::default()
                 .fg(theme.accent)
+                .bg(theme.border)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!(" {} ", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(theme.dim),
+            format!(" {} ", app.buffer.display_name()),
+            base.fg(theme.fg),
         ),
-        Span::styled("phase 0", Style::default().fg(theme.dim)),
-    ]);
+    ];
 
+    if app.buffer.modified() {
+        spans.push(Span::styled(
+            "•",
+            Style::default()
+                .fg(theme.warn)
+                .bg(theme.border)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(" ", base));
+    }
+
+    if let Some(message) = app.message() {
+        spans.push(Span::styled(format!(" {message} "), base.fg(theme.dim)));
+    }
+
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(base), left_area);
     frame.render_widget(
-        Paragraph::new(left).style(Style::default().bg(theme.border)),
-        left_area,
-    );
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            right,
-            Style::default().fg(theme.dim),
-        )))
-        .style(Style::default().bg(theme.border))
-        .right_aligned(),
+        Paragraph::new(Line::from(Span::styled(right, base.fg(theme.dim))))
+            .style(base)
+            .right_aligned(),
         right_area,
     );
-
-    // Keep the unused parameter meaningful for later phases.
-    let _ = app;
 }
