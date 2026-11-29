@@ -8,10 +8,11 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 1 of the rewrite: the document core. You can open a file, navigate it,
-edit it, select, copy, cut and paste, find and replace, undo and redo, and save.
-Syntax colouring, the palette, the inspector and the embedded engine arrive in
-later phases.
+Phase 2 of the rewrite: the UI shell. The editor sits in a frame with the
+version on the border, LaTeX is coloured from the active theme, and a command
+palette and generated keybinding card sit on a dimmed backdrop. Three themes
+ship, the keymap is configurable, and every movement is a named command. The
+inspector, preview and embedded engine arrive in phases 3 and 4.
 
 ## Keys
 
@@ -24,6 +25,8 @@ later phases.
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
 | `Ctrl+F` | Find |
 | `Ctrl+R` | Replace all |
+| `Ctrl+P` | Command palette |
+| `F1` / `Ctrl+H` | Keybindings |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |

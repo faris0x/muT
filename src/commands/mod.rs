@@ -28,6 +28,7 @@ impl Chord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
     App,
+    Help,
     File,
     Edit,
     View,
@@ -45,6 +46,8 @@ pub struct CommandSpec {
 }
 
 pub const QUIT: &str = "app.quit";
+pub const PALETTE: &str = "app.palette";
+pub const HELP: &str = "app.help";
 pub const REDRAW: &str = "app.redraw";
 pub const SAVE: &str = "file.save";
 pub const UNDO: &str = "edit.undo";
@@ -88,6 +91,21 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Quit",
         category: Category::App,
         keys: &[Chord::new(KeyCode::Char('q'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: PALETTE,
+        title: "Command palette",
+        category: Category::App,
+        keys: &[Chord::new(KeyCode::Char('p'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: HELP,
+        title: "Keybindings",
+        category: Category::Help,
+        keys: &[
+            Chord::new(KeyCode::F(1), KeyModifiers::NONE),
+            Chord::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+        ],
     },
     CommandSpec {
         id: REDRAW,

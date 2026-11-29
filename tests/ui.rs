@@ -1,0 +1,121 @@
+// Copyright (c) 2026 Faris Alfarhan
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use mu_t::app::App;
+use mu_t::config::Config;
+use mu_t::ui;
+use mu_t::ui::theme;
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn ctrl(ch: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+}
+
+fn render(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| ui::render(app, frame))
+        .expect("render");
+    terminal.backend().buffer().clone()
+}
+
+fn text(buffer: &ratatui::buffer::Buffer) -> String {
+    buffer
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
+}
+
+#[test]
+fn frame_and_status_are_drawn() {
+    let app = App::with_size(None, 80, 24);
+    let buffer = render(&app, 80, 24);
+    let text = text(&buffer);
+    assert!(text.contains('┌'));
+    assert!(text.contains("μT 2.0.0"));
+    assert!(text.contains("NORMAL"));
+    assert!(text.contains("Ctrl+Q"));
+}
+
+#[test]
+fn palette_card_lists_commands_with_keys() {
+    let mut app = App::with_size(None, 90, 24);
+    app.handle_key(ctrl('p'));
+    let buffer = render(&app, 90, 24);
+    let text = text(&buffer);
+    assert!(text.contains("Command"));
+    assert!(text.contains("Save"));
+    assert!(text.contains("Ctrl+S"));
+    assert!(text.contains("Enter run"));
+}
+
+#[test]
+fn palette_filters_while_typing() {
+    let mut app = App::with_size(None, 90, 24);
+    app.handle_key(ctrl('p'));
+    for ch in "keyb".chars() {
+        app.handle_key(key(KeyCode::Char(ch)));
+    }
+    let buffer = render(&app, 90, 24);
+    let text = text(&buffer);
+    assert!(text.contains("Keybindings"));
+    assert!(!text.contains("Undo"));
+}
+
+#[test]
+fn help_card_is_generated_from_the_registry() {
+    let mut app = App::with_size(None, 100, 30);
+    app.handle_key(key(KeyCode::F(1)));
+    let buffer = render(&app, 100, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Keybindings"));
+    assert!(text.contains("Quit"));
+    assert!(text.contains("Ctrl+Q"));
+    assert!(text.contains("Application"));
+}
+
+#[test]
+fn overlays_dim_the_backdrop() {
+    let mut app = App::with_size(None, 80, 24);
+    let before = render(&app, 80, 24);
+    let original = before[(1, 1)].fg;
+
+    app.handle_key(ctrl('p'));
+    let after = render(&app, 80, 24);
+    assert_ne!(after[(1, 1)].fg, original);
+}
+
+#[test]
+fn cards_survive_a_narrow_terminal() {
+    let mut app = App::with_size(None, 42, 10);
+    app.handle_key(ctrl('p'));
+    let buffer = render(&app, 42, 10);
+    assert!(text(&buffer).contains("Command"));
+    app.handle_key(key(KeyCode::Esc));
+
+    app.handle_key(key(KeyCode::F(1)));
+    let buffer = render(&app, 42, 10);
+    assert!(text(&buffer).contains("Keybindings"));
+}
+
+#[test]
+fn the_paper_theme_paints_the_surface() {
+    let config: Config = toml::from_str(
+        r"
+        [theme]
+        name = 'paper'
+        ",
+    )
+    .unwrap();
+    let app = App::with_config(None, 80, 24, config);
+    let buffer = render(&app, 80, 24);
+    assert_eq!(buffer[(5, 3)].bg, theme::paper().bg);
+}

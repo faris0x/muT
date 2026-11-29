@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::commands::{self, Keymap};
+use crate::commands::{self, Category, CommandSpec, Keymap, REGISTRY};
 use crate::config::Config;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
@@ -20,6 +20,7 @@ use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::term;
 use crate::ui;
+use crate::ui::card;
 use crate::ui::syntax::SyntaxCache;
 use crate::ui::theme::{self, Theme};
 
@@ -31,6 +32,22 @@ pub enum PromptAction {
     Find,
     ReplaceQuery,
     ReplaceWhole,
+}
+
+pub struct PaletteState {
+    pub input: String,
+    pub selected: usize,
+    pub entries: Vec<&'static CommandSpec>,
+}
+
+#[derive(Debug, Default)]
+pub struct HelpState {
+    pub scroll: usize,
+}
+
+pub enum Overlay {
+    Palette(PaletteState),
+    Help(HelpState),
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +77,7 @@ pub struct App {
     message: Option<(String, Instant)>,
     clipboard: String,
     prompt: Option<Prompt>,
+    overlay: Option<Overlay>,
 }
 
 impl App {
@@ -119,6 +137,7 @@ impl App {
             message,
             clipboard: String::new(),
             prompt: None,
+            overlay: None,
         };
         app.history.mark_saved();
         app.rebuild_wrap();
@@ -164,6 +183,21 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.overlay.is_some() {
+            if self
+                .keymap
+                .lookup(key)
+                .is_some_and(|spec| spec.id == commands::QUIT)
+            {
+                self.running = false;
+            } else {
+                self.handle_overlay_key(key);
+            }
+            self.prepare();
+            self.dirty = true;
+            return;
+        }
+
         if self.prompt.is_some() {
             if self
                 .keymap
@@ -221,6 +255,8 @@ impl App {
             commands::CUT => self.cut(),
             commands::PASTE => self.paste(),
             commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
+            commands::PALETTE => self.open_palette(),
+            commands::HELP => self.open_help(),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
             commands::NEWLINE => {
                 let indent = self.current_indent();
@@ -266,6 +302,129 @@ impl App {
             commands::SELECT_DOC_END => self.move_to_end(true),
             _ => {}
         }
+    }
+
+    fn handle_overlay_key(&mut self, key: KeyEvent) {
+        let bound = self.keymap.lookup(key).map(|spec| spec.id);
+        if matches!(self.overlay, Some(Overlay::Palette(_))) && bound == Some(commands::PALETTE)
+            || matches!(self.overlay, Some(Overlay::Help(_))) && bound == Some(commands::HELP)
+        {
+            self.overlay = None;
+            return;
+        }
+
+        let help_max = self.help_max_scroll();
+        let Some(mut overlay) = self.overlay.take() else {
+            return;
+        };
+
+        let mut close = false;
+        let mut refresh = false;
+        let mut run = None;
+
+        match &mut overlay {
+            Overlay::Palette(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    run = state.entries.get(state.selected).map(|spec| spec.id);
+                    close = true;
+                }
+                KeyCode::Up => state.selected = state.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    if state.selected + 1 < state.entries.len() {
+                        state.selected += 1;
+                    }
+                }
+                KeyCode::PageUp => state.selected = state.selected.saturating_sub(8),
+                KeyCode::PageDown => {
+                    state.selected =
+                        (state.selected + 8).min(state.entries.len().saturating_sub(1));
+                }
+                KeyCode::Backspace => {
+                    state.input.pop();
+                    refresh = true;
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    state.input.clear();
+                    refresh = true;
+                }
+                KeyCode::Char(ch)
+                    if key.modifiers == KeyModifiers::NONE
+                        || key.modifiers == KeyModifiers::SHIFT =>
+                {
+                    state.input.push(ch);
+                    refresh = true;
+                }
+                _ => {}
+            },
+            Overlay::Help(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    state.scroll = state.scroll.saturating_sub(1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    state.scroll = (state.scroll + 1).min(help_max);
+                }
+                KeyCode::PageUp => state.scroll = state.scroll.saturating_sub(12),
+                KeyCode::PageDown => state.scroll = (state.scroll + 12).min(help_max),
+                _ => {}
+            },
+        }
+
+        if close {
+            self.overlay = None;
+        } else {
+            self.overlay = Some(overlay);
+        }
+        if refresh {
+            self.refresh_palette();
+        }
+        if let Some(id) = run {
+            self.dispatch(id);
+        }
+    }
+
+    fn open_palette(&mut self) {
+        self.overlay = Some(Overlay::Palette(PaletteState {
+            input: String::new(),
+            selected: 0,
+            entries: Vec::new(),
+        }));
+        self.refresh_palette();
+    }
+
+    fn refresh_palette(&mut self) {
+        let Some(Overlay::Palette(state)) = &mut self.overlay else {
+            return;
+        };
+        let query = state.input.to_lowercase();
+        state.entries = REGISTRY
+            .iter()
+            .filter(|spec| !matches!(spec.category, Category::Navigate | Category::Select))
+            .filter(|spec| {
+                query.is_empty()
+                    || fuzzy(&spec.title.to_lowercase(), &query)
+                    || fuzzy(spec.id, &query)
+            })
+            .collect();
+        if state.selected >= state.entries.len() {
+            state.selected = state.entries.len().saturating_sub(1);
+        }
+    }
+
+    fn open_help(&mut self) {
+        self.overlay = Some(Overlay::Help(HelpState::default()));
+    }
+
+    fn help_max_scroll(&self) -> usize {
+        let lines = crate::ui::help::content(&self.keymap).len();
+        let area = ratatui::layout::Rect::new(0, 0, self.width, self.height);
+        let card = card::centred(area, 84, area.height.saturating_mul(3) / 4);
+        lines.saturating_sub(usize::from(card.height.saturating_sub(2)))
+    }
+
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
     }
 
     fn handle_prompt_key(&mut self, key: KeyEvent) {
@@ -825,6 +984,13 @@ impl App {
     }
 }
 
+fn fuzzy(haystack: &str, needle: &str) -> bool {
+    let mut chars = haystack.chars();
+    needle
+        .chars()
+        .all(|wanted| chars.by_ref().any(|ch| ch == wanted))
+}
+
 fn system_copy(text: &str) {
     use std::io::Write as _;
     let backends: [(&str, &[&str]); 3] =
@@ -1208,6 +1374,65 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn palette_filters_and_runs_a_command() {
+        let mut app = app();
+        app.handle_key(ctrl('p'));
+        assert!(matches!(app.overlay(), Some(Overlay::Palette(_))));
+        let total = match app.overlay() {
+            Some(Overlay::Palette(state)) => state.entries.len(),
+            _ => 0,
+        };
+        assert!(total > 3);
+
+        for ch in "save".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        let entries = match app.overlay() {
+            Some(Overlay::Palette(state)) => state.entries.len(),
+            _ => 0,
+        };
+        assert_eq!(entries, 1);
+
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.overlay().is_none());
+        assert_eq!(
+            app.message(),
+            Some("Save As arrives with the palette in phase 2")
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_palette() {
+        let mut app = app();
+        app.handle_key(ctrl('p'));
+        assert!(app.overlay().is_some());
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.overlay().is_none());
+    }
+
+    #[test]
+    fn help_opens_and_scrolls() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::F(1)));
+        assert!(matches!(app.overlay(), Some(Overlay::Help(_))));
+        app.handle_key(key(KeyCode::Down));
+        match app.overlay() {
+            Some(Overlay::Help(state)) => assert_eq!(state.scroll, 1),
+            _ => panic!("help expected"),
+        }
+        app.handle_key(ctrl('h'));
+        assert!(app.overlay().is_none());
+    }
+
+    #[test]
+    fn quit_works_while_an_overlay_is_open() {
+        let mut app = app();
+        app.handle_key(ctrl('p'));
+        app.handle_key(ctrl('q'));
+        assert!(!app.running);
     }
 
     #[test]

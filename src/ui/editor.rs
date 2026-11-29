@@ -85,7 +85,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         area,
     );
 
-    if app.prompt().is_some() {
+    if app.prompt().is_some() || app.overlay().is_some() {
         return;
     }
 
