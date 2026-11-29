@@ -75,13 +75,25 @@ pub fn place(
     cells: (u16, u16),
     at: (u16, u16),
 ) -> io::Result<()> {
+    place_at(out, id, source, cells, at, 1)
+}
+
+/// Place image `id` at cell `at` on layer `z`.
+pub fn place_at(
+    out: &mut impl Write,
+    id: u32,
+    source: (u32, u32, u32, u32),
+    cells: (u16, u16),
+    at: (u16, u16),
+    z: u8,
+) -> io::Result<()> {
     let (x, y, width, height) = source;
     let (columns, rows) = cells;
     let (column, row) = at;
     write!(out, "\x1b7\x1b[{};{}H", row + 1, column + 1)?;
     write!(
         out,
-        "\x1b_Ga=p,i={id},p=1,c={columns},r={rows},x={x},y={y},w={width},h={height},C=1,z=1,q=2\x1b\\"
+        "\x1b_Ga=p,i={id},p=1,c={columns},r={rows},x={x},y={y},w={width},h={height},C=1,z={z},q=2\x1b\\"
     )?;
     out.write_all(b"\x1b8")
 }

@@ -92,6 +92,11 @@ impl PhitexBackend {
             return BuildReport::error("no session");
         };
         let report = active.session.build();
+        if !report.format_failed && report.out.errors.is_empty() {
+            if let Some(gz) = active.session.synctex_now() {
+                let _ = active.session.put_synctex(&gz);
+            }
+        }
         to_build_report(&report, path, &active.out_dir, &active.stem, start)
     }
 }
@@ -127,7 +132,7 @@ fn make_active(path: &Path, text: &str, cache: &Path, source: TexSource) -> Resu
         spec: None,
         wait_long: true,
         node_records: false,
-        synctex: false,
+        synctex: true,
         origins: false,
         recorder: false,
         shell_escape: false,
@@ -210,9 +215,11 @@ fn to_build_report(
         log.extend(report.out.errors.iter().cloned());
     }
 
+    let synctex = success.then(|| out_dir.join(format!("{stem}.synctex.gz")));
     BuildReport {
         success,
         pdf,
+        synctex,
         problems,
         log,
         elapsed: if report.wall.is_zero() {

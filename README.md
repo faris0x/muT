@@ -8,13 +8,16 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 4 of the rewrite: the rebuild loop and the live page preview. PhiTeX
+Phase 5 of the rewrite: the rebuild loop, the live page preview and SyncTeX. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
 Preview tab shows the page, rendered with hayro and placed through the Kitty
-graphics protocol, with zoom and pan. The version title on the frame is
-typeset by PhiTeX and cached.
+graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
+so a page turn takes about five milliseconds once the neighbouring pages are
+warm. A click in the preview jumps to the source line with SyncTeX, and the
+line is highlighted on the page. The version title on the frame is typeset by
+PhiTeX and cached.
 
 ## Keys
 
@@ -38,6 +41,7 @@ typeset by PhiTeX and cached.
 | `n` / `p` | Next / previous page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
 | `i` | Invert the page (preview) |
+| Click in the preview | Jump to the source line |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |

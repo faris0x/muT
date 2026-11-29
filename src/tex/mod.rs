@@ -9,6 +9,7 @@
 
 pub mod embedded;
 pub mod shelf_source;
+pub mod synctex;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +32,7 @@ pub struct Problem {
 pub struct BuildReport {
     pub success: bool,
     pub pdf: Option<PathBuf>,
+    pub synctex: Option<PathBuf>,
     pub problems: Vec<Problem>,
     pub log: Vec<String>,
     pub elapsed: Duration,
@@ -41,6 +43,7 @@ impl BuildReport {
         Self {
             success: false,
             pdf: None,
+            synctex: None,
             problems: vec![Problem {
                 line: 0,
                 severity: Severity::Error,
@@ -97,6 +100,7 @@ mod tests {
         let report = BuildReport {
             success: false,
             pdf: None,
+            synctex: None,
             problems: vec![
                 Problem {
                     line: 0,

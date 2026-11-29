@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use color_eyre::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 
 use crate::commands::{self, Category, CommandSpec, Keymap, REGISTRY};
 use crate::config::Config;
@@ -31,6 +33,9 @@ use crate::ui::syntax::SyntaxCache;
 use crate::ui::theme::{self, Theme};
 
 const POLL_TIMEOUT: Duration = Duration::from_millis(50);
+/// Short wait while a raster request is in flight, so a page turn is not
+/// quantised to the idle poll interval.
+const RASTER_POLL_TIMEOUT: Duration = Duration::from_millis(3);
 const MESSAGE_TIME: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,17 +94,33 @@ impl Default for Inspector {
 
 const PREVIEW_ID: u32 = 100;
 const TITLE_ID: u32 = 101;
+const HIGHLIGHT_ID: u32 = 102;
 const PREVIEW_DPI: u32 = 600;
-const PREVIEW_DPI_FAST: u32 = 150;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
+/// The fit-page upload is rendered at this multiple of the pane's pixel width.
+/// The terminal cannot show more than one device pixel per cell pixel, so a
+/// page-sized upload is wasted work on every turn.
+const PROXY_OVERSAMPLE: u32 = 2;
+
+/// What resolution a raster request asks for.
+///
+/// `Width` is a display-sized proxy used at fit-page. `Full` is the 600 dpi
+/// page, used only when the crop is zoomed and detail matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RasterScale {
+    Full,
+    Width(u32),
+}
 
 pub struct PreviewImage {
     pub png: Arc<Vec<u8>>,
     pub width: u32,
     pub height: u32,
+    pub page_width: f32,
+    pub page_height: f32,
     pub page: usize,
-    pub dpi: u32,
+    pub scale: RasterScale,
     pub night: bool,
 }
 
@@ -132,17 +153,20 @@ impl Default for Preview {
 }
 
 struct RasterRequest {
+    id: u64,
     pdf: Arc<Vec<u8>>,
     hash: u64,
     page: usize,
-    dpi: u32,
+    scale: RasterScale,
     night: bool,
     prefetch: bool,
 }
 
 struct RasterResult {
+    id: u64,
+    hash: u64,
     page: usize,
-    dpi: u32,
+    scale: RasterScale,
     night: bool,
     prefetch: bool,
     rendered: Result<pdf::RenderedPage, String>,
@@ -151,7 +175,7 @@ struct RasterResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PreviewUpload {
     page: usize,
-    dpi: u32,
+    scale: RasterScale,
     night: bool,
     length: usize,
 }
@@ -188,6 +212,7 @@ pub struct Prompt {
     pub query: String,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct App {
     pub running: bool,
     pub dirty: bool,
@@ -208,17 +233,22 @@ pub struct App {
     pub problems: Vec<Problem>,
     pub build_log: Vec<String>,
     pub preview: Preview,
+    pub synctex: Option<crate::tex::synctex::SyncTex>,
     pub title_image: Option<Arc<crate::ui::title::TitleImage>>,
     raster_tx: Option<Sender<RasterRequest>>,
     prefetch_tx: Option<Sender<RasterRequest>>,
     raster_rx: Receiver<RasterResult>,
-    prefetch_key: Option<(u64, usize, bool)>,
+    prefetch_key: Option<(u64, usize, bool, u32)>,
+    raster_pending: bool,
+    raster_seq: u64,
+    raster_wait: u64,
     preview_placement: Option<PreviewPlacement>,
     preview_uploaded: Option<PreviewUpload>,
+    highlight_placement: Option<((u16, u16), (u16, u16))>,
+    highlight_uploaded: bool,
     title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
     title_uploaded: Option<usize>,
     title_placement: Option<u16>,
-    preview_high_due: Option<Instant>,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
     build_due: Option<Instant>,
@@ -301,17 +331,22 @@ impl App {
             problems: Vec::new(),
             build_log: Vec::new(),
             preview: Preview::default(),
+            synctex: None,
             title_image: None,
             raster_tx: Some(raster_tx),
             prefetch_tx: Some(prefetch_tx),
             raster_rx,
             prefetch_key: None,
+            raster_pending: false,
+            raster_seq: 0,
+            raster_wait: 0,
             preview_placement: None,
             preview_uploaded: None,
+            highlight_placement: None,
+            highlight_uploaded: false,
             title_rx,
             title_uploaded: None,
             title_placement: None,
-            preview_high_due: None,
             build_tx: Some(request_tx),
             build_rx: report_rx,
             build_due: None,
@@ -343,7 +378,6 @@ impl App {
             self.tick_build();
             self.poll_preview();
             self.poll_title();
-            self.tick_preview();
             if self.dirty {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
@@ -352,12 +386,22 @@ impl App {
                 tui.backend_mut().flush()?;
             }
 
-            if event::poll(POLL_TIMEOUT)? {
+            let timeout = if self.raster_pending {
+                RASTER_POLL_TIMEOUT
+            } else {
+                POLL_TIMEOUT
+            };
+            if event::poll(timeout)? {
                 match event::read()? {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         self.handle_key(key);
                     }
                     Event::Resize(width, height) => self.resize(width, height),
+                    Event::Mouse(mouse)
+                        if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
+                    {
+                        self.handle_preview_click(mouse.column, mouse.row);
+                    }
                     _ => {}
                 }
             }
@@ -372,6 +416,7 @@ impl App {
         // placements are stale. Upload again on the next frame.
         self.preview_placement = None;
         self.preview_uploaded = None;
+        self.highlight_placement = None;
         self.title_placement = None;
         self.title_uploaded = None;
         self.rebuild_wrap();
@@ -696,6 +741,10 @@ impl App {
     fn apply_report(&mut self, report: BuildReport) {
         let elapsed = report.elapsed;
         let refresh_preview = report.success;
+        let synctex = report
+            .synctex
+            .as_deref()
+            .and_then(|path| crate::tex::synctex::SyncTex::open(path).ok());
         if let Some(path) = report.pdf.as_deref() {
             if let Ok(bytes) = std::fs::read(path) {
                 self.preview.hash = fnv(&bytes);
@@ -706,6 +755,14 @@ impl App {
         self.problems = report.problems;
 
         if report.success {
+            tracing::debug!(
+                present = synctex.is_some(),
+                empty = synctex
+                    .as_ref()
+                    .is_some_and(crate::tex::synctex::SyncTex::is_empty),
+                "synctex"
+            );
+            self.synctex = synctex;
             self.build = BuildState::Ok {
                 elapsed,
                 pdf: report.pdf,
@@ -714,12 +771,7 @@ impl App {
                 self.set_message(format!("Built in {} ms", elapsed.as_millis()));
             }
             if refresh_preview {
-                if self.build_manual {
-                    self.request_preview_dpi(PREVIEW_DPI);
-                } else {
-                    self.request_preview_dpi(PREVIEW_DPI_FAST);
-                    self.preview_high_due = Some(Instant::now() + Duration::from_millis(400));
-                }
+                self.request_view();
             }
         } else {
             let errors = self
@@ -795,6 +847,64 @@ impl App {
         true
     }
 
+    /// A click in the preview asks SyncTeX for the source line under the
+    /// pointer. The click is in cells; the placement knows its crop and
+    /// scale, so the point maps back through the same geometry as the image.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    fn handle_preview_click(&mut self, column: u16, row: u16) {
+        if !self.preview_visible() {
+            return;
+        }
+        let (Some(image), Some(placement)) = (self.preview.image.clone(), self.preview_placement)
+        else {
+            return;
+        };
+        let (at_x, at_y) = placement.at;
+        let (columns, rows) = placement.cells;
+        if column < at_x
+            || row < at_y
+            || column >= at_x.saturating_add(columns)
+            || row >= at_y.saturating_add(rows)
+        {
+            return;
+        }
+        let fraction_x = f32::from(column - at_x) / f32::from(columns.max(1));
+        let fraction_y = f32::from(row - at_y) / f32::from(rows.max(1));
+        let image_x = placement.source.0 as f32 + fraction_x * placement.source.2 as f32;
+        let image_y = placement.source.1 as f32 + fraction_y * placement.source.3 as f32;
+        let x = image_x / image.width.max(1) as f32 * image.page_width;
+        let y = image_y / image.height.max(1) as f32 * image.page_height;
+
+        let Some(synctex) = self.synctex.as_ref() else {
+            return;
+        };
+        let Some((file, line)) = synctex.inverse(self.preview.page, x, y) else {
+            return;
+        };
+        let same = self
+            .buffer
+            .path()
+            .is_some_and(|path| same_path(path, &file));
+        if same {
+            self.cursor = Cursor {
+                line: line.min(self.buffer.line_count().saturating_sub(1)),
+                col: 0,
+            };
+            self.focus = Focus::Editor;
+            self.goal = None;
+            self.anchor = None;
+            self.set_message(format!("Line {}", line + 1));
+            self.ensure_visible();
+        } else {
+            self.set_message(format!("Source is in {}", file.display()));
+        }
+        self.dirty = true;
+    }
+
     fn preview_visible(&self) -> bool {
         self.overlay.is_none() && self.inspector.open && self.inspector.tab == InspectorTab::Preview
     }
@@ -802,6 +912,16 @@ impl App {
     fn preview_zoom(&mut self, factor: f32) {
         self.preview.zoom = (self.preview.zoom * factor).clamp(1.0, 8.0);
         self.preview_placement = None;
+        if self.preview.zoom > 1.0 && !self.has_full_image() {
+            self.request_full();
+        }
+    }
+
+    fn has_full_image(&self) -> bool {
+        self.preview
+            .image
+            .as_ref()
+            .is_some_and(|image| image.scale == RasterScale::Full)
     }
 
     fn preview_reset(&mut self) {
@@ -813,7 +933,7 @@ impl App {
     fn preview_invert(&mut self) {
         self.preview.night = !self.preview.night;
         self.preview_placement = None;
-        self.request_preview();
+        self.request_view();
     }
 
     fn preview_page(&mut self, next: bool) {
@@ -837,35 +957,76 @@ impl App {
         self.preview.pan.0 = (self.preview.pan.0 + dx).clamp(0.0, 1.0);
         self.preview.pan.1 = (self.preview.pan.1 + dy).clamp(0.0, 1.0);
         self.preview_placement = None;
+        if !self.has_full_image() {
+            self.request_full();
+        }
     }
 
+    fn request_view(&mut self) {
+        if self.preview.zoom > 1.0 {
+            self.request_full();
+        } else {
+            self.request_preview();
+        }
+    }
+
+    /// Request the display-sized page used at fit-page. This is what a turn
+    /// uploads, so it stays close to the number of pixels the pane can show.
     fn request_preview(&mut self) {
-        self.request_preview_dpi(PREVIEW_DPI);
+        self.request_scale(RasterScale::Width(self.proxy_width()));
         self.prefetch_preview();
     }
 
-    fn request_preview_dpi(&mut self, dpi: u32) {
+    /// Request the 600 dpi page for a zoomed crop. Only one page is kept at
+    /// this size, since the user is looking at it.
+    fn request_full(&mut self) {
+        self.request_scale(RasterScale::Full);
+    }
+
+    fn request_scale(&mut self, scale: RasterScale) {
         let Some(pdf) = self.preview.pdf.clone() else {
             return;
         };
         let Some(tx) = &self.raster_tx else {
             return;
         };
+        self.raster_seq = self.raster_seq.wrapping_add(1);
+        self.raster_wait = self.raster_seq;
+        self.raster_pending = true;
         let _ = tx.send(RasterRequest {
+            id: self.raster_seq,
             pdf,
             hash: self.preview.hash,
             page: self.preview.page,
-            dpi,
+            scale,
             night: self.preview.night,
             prefetch: false,
         });
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn proxy_width(&self) -> u32 {
+        let rect = crate::ui::preview_rect(self);
+        let (cell_width, _) = crate::term::cell_size();
+        let display = u32::from(rect.width.max(1)) * u32::from(cell_width.max(1));
+        (display * PROXY_OVERSAMPLE).clamp(600, 2800)
     }
 
     /// Warm the raster cache for the pages on either side of the current one.
     /// The worker renders these only while no page is being requested, so a
     /// page turn never waits behind the neighbours.
     fn prefetch_preview(&mut self) {
-        let key = (self.preview.hash, self.preview.page, self.preview.night);
+        let width = self.proxy_width();
+        let key = (
+            self.preview.hash,
+            self.preview.page,
+            self.preview.night,
+            width,
+        );
         if self.prefetch_key == Some(key) || self.preview.pages <= 1 {
             return;
         }
@@ -885,10 +1046,11 @@ impl App {
             neighbours[1] = current.checked_sub(distance);
             for page in neighbours.into_iter().flatten() {
                 let _ = tx.send(RasterRequest {
+                    id: 0,
                     pdf: pdf.clone(),
                     hash: self.preview.hash,
                     page,
-                    dpi: PREVIEW_DPI,
+                    scale: RasterScale::Width(width),
                     night: self.preview.night,
                     prefetch: true,
                 });
@@ -896,39 +1058,45 @@ impl App {
         }
     }
 
-    fn tick_preview(&mut self) {
-        if self
-            .preview_high_due
-            .is_some_and(|due| Instant::now() >= due)
-            && !matches!(self.build, BuildState::Building { .. })
-        {
-            self.preview_high_due = None;
-            self.request_preview();
-        }
-    }
-
     fn poll_preview(&mut self) {
         while let Ok(result) = self.raster_rx.try_recv() {
+            if result.hash != self.preview.hash {
+                if result.id == self.raster_wait {
+                    self.raster_pending = false;
+                }
+                continue;
+            }
+            if !result.prefetch && result.id == self.raster_wait {
+                self.raster_pending = false;
+            }
             match result.rendered {
                 Ok(rendered) => {
                     self.preview.pages = rendered.pages;
-                    if !result.prefetch {
-                        self.preview.page = result.page.min(rendered.pages.saturating_sub(1));
-                        self.preview.image = Some(Arc::new(PreviewImage {
-                            png: Arc::new(rendered.png),
-                            width: rendered.width,
-                            height: rendered.height,
-                            page: result.page,
-                            dpi: result.dpi,
-                            night: result.night,
-                        }));
-                        self.preview.error = None;
-                        self.preview_placement = None;
-                        self.dirty = true;
+                    if result.prefetch
+                        || result.page != self.preview.page
+                        || result.night != self.preview.night
+                    {
+                        continue;
                     }
+                    self.preview.image = Some(Arc::new(PreviewImage {
+                        png: Arc::new(rendered.png),
+                        width: rendered.width,
+                        height: rendered.height,
+                        page_width: rendered.page_width,
+                        page_height: rendered.page_height,
+                        page: result.page,
+                        scale: result.scale,
+                        night: result.night,
+                    }));
+                    self.preview.error = None;
+                    self.preview_placement = None;
+                    self.dirty = true;
                 }
                 Err(error) => {
-                    if !result.prefetch {
+                    if !result.prefetch
+                        && result.page == self.preview.page
+                        && result.night == self.preview.night
+                    {
                         self.preview.error = Some(error);
                         self.dirty = true;
                     }
@@ -946,6 +1114,7 @@ impl App {
             if self.preview_placement.take().is_some() {
                 kitty::delete_placement(out, PREVIEW_ID)?;
             }
+            self.clear_highlight(out)?;
             return Ok(());
         }
         let Some(image) = self.preview.image.clone() else {
@@ -953,10 +1122,12 @@ impl App {
         };
         let rect = crate::ui::preview_rect(self);
         if rect.width < 2 || rect.height < 2 {
+            self.clear_highlight(out)?;
             return Ok(());
         }
         let placement = self.preview_geometry(&image, rect);
         if self.preview_placement == Some(placement) {
+            self.present_highlight(out, &image, placement)?;
             return Ok(());
         }
         kitty::delete_placement(out, PREVIEW_ID)?;
@@ -973,7 +1144,104 @@ impl App {
             placement.at,
         )?;
         self.preview_placement = Some(placement);
+        self.present_highlight(out, &image, placement)?;
         Ok(())
+    }
+
+    /// A translucent band over the source block for the cursor line.
+    fn present_highlight(
+        &mut self,
+        out: &mut impl Write,
+        image: &PreviewImage,
+        placement: PreviewPlacement,
+    ) -> std::io::Result<()> {
+        let Some(rect) = self.cursor_rect(image) else {
+            tracing::trace!(
+                line = self.cursor.line,
+                path = ?self.buffer.path(),
+                page = image.page,
+                "no cursor rect"
+            );
+            self.clear_highlight(out)?;
+            return Ok(());
+        };
+        let Some((cells, at)) = Self::highlight_cells(image, placement, rect) else {
+            self.clear_highlight(out)?;
+            return Ok(());
+        };
+        if self.highlight_placement == Some((cells, at)) {
+            return Ok(());
+        }
+        if !self.highlight_uploaded {
+            kitty::upload(out, HIGHLIGHT_ID, &pdf::solid_png([255, 184, 76, 72]))?;
+            self.highlight_uploaded = true;
+        }
+        self.clear_highlight(out)?;
+        kitty::place_at(out, HIGHLIGHT_ID, (0, 0, 4, 4), cells, at, 2)?;
+        self.highlight_placement = Some((cells, at));
+        Ok(())
+    }
+
+    fn clear_highlight(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if self.highlight_placement.take().is_some() {
+            kitty::delete_placement(out, HIGHLIGHT_ID)?;
+        }
+        Ok(())
+    }
+
+    fn cursor_rect(&self, image: &PreviewImage) -> Option<crate::tex::synctex::PageRect> {
+        let synctex = self.synctex.as_ref()?;
+        let path = self.buffer.path()?;
+        let rects = synctex.forward(path, self.cursor.line);
+        rects.iter().find(|rect| rect.page == image.page).copied()
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn highlight_cells(
+        image: &PreviewImage,
+        placement: PreviewPlacement,
+        rect: crate::tex::synctex::PageRect,
+    ) -> Option<((u16, u16), (u16, u16))> {
+        if image.page_width <= 0.0 || image.page_height <= 0.0 {
+            return None;
+        }
+        let scale_x = image.width as f32 / image.page_width;
+        let scale_y = image.height as f32 / image.page_height;
+        let x0 = rect.x * scale_x - placement.source.0 as f32;
+        let y0 = rect.y * scale_y - placement.source.1 as f32;
+        let x1 = (rect.x + rect.width) * scale_x - placement.source.0 as f32;
+        let y1 = (rect.y + rect.height) * scale_y - placement.source.1 as f32;
+
+        let source_width = placement.source.2 as f32;
+        let source_height = placement.source.3 as f32;
+        let left = x0.clamp(0.0, source_width);
+        let right = x1.clamp(0.0, source_width);
+        let top = y0.clamp(0.0, source_height);
+        let bottom = y1.clamp(0.0, source_height);
+        if right <= left || bottom <= top {
+            return None;
+        }
+
+        let (columns, rows) = placement.cells;
+        let cell_x = f32::from(columns) / source_width;
+        let cell_y = f32::from(rows) / source_height;
+        let at_x = placement.at.0 + (left * cell_x).floor() as u16;
+        let at_y = placement.at.1 + (top * cell_y).floor() as u16;
+        let width = ((right - left) * cell_x).ceil().max(1.0) as u16;
+        let height = ((bottom - top) * cell_y).ceil().max(1.0) as u16;
+        let max_x = placement.at.0.saturating_add(columns).saturating_sub(1);
+        let max_y = placement.at.1.saturating_add(rows).saturating_sub(1);
+        Some((
+            (
+                width.min(max_x.saturating_sub(at_x) + 1).max(1),
+                height.min(max_y.saturating_sub(at_y) + 1).max(1),
+            ),
+            (at_x.min(max_x), at_y.min(max_y)),
+        ))
     }
 
     #[allow(
@@ -1014,7 +1282,7 @@ impl App {
         PreviewPlacement {
             upload: PreviewUpload {
                 page: image.page,
-                dpi: image.dpi,
+                scale: image.scale,
                 night: image.night,
                 length: image.png.len(),
             },
@@ -1785,6 +2053,71 @@ fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<Buil
     (request_tx, report_rx)
 }
 
+fn rasterize(
+    request: &RasterRequest,
+    proxies: &mut Vec<(u64, usize, u32, bool, pdf::RenderedPage)>,
+    full: &mut Option<(u64, usize, bool, pdf::RenderedPage)>,
+) -> Result<pdf::RenderedPage, String> {
+    let rendered = match request.scale {
+        RasterScale::Width(width) => {
+            if !request.prefetch {
+                // Keep the window of warm pages tight, as a ring buffer
+                // would, and drop proxies from an older pane width.
+                proxies.retain(|entry| {
+                    entry.2 == width
+                        && entry.3 == request.night
+                        && entry.1.abs_diff(request.page) <= PREFETCH_PAGES
+                });
+            }
+            if let Some((_, _, _, _, page)) = proxies.iter().find(|entry| {
+                entry.1 == request.page && entry.2 == width && entry.3 == request.night
+            }) {
+                Ok(page.clone())
+            } else {
+                let rendered = pdf::render_page_at_width(
+                    request.pdf.clone(),
+                    request.page,
+                    width,
+                    request.night,
+                );
+                if let Ok(ref page) = rendered {
+                    proxies.insert(
+                        0,
+                        (
+                            request.hash,
+                            request.page,
+                            width,
+                            request.night,
+                            page.clone(),
+                        ),
+                    );
+                    proxies.truncate(16);
+                }
+                rendered
+            }
+        }
+        RasterScale::Full => {
+            if let Some((_, _, _, page)) = full.as_ref().filter(|entry| {
+                entry.0 == request.hash && entry.1 == request.page && entry.2 == request.night
+            }) {
+                Ok(page.clone())
+            } else {
+                let rendered = pdf::render_page(
+                    request.pdf.clone(),
+                    request.page,
+                    PREVIEW_DPI,
+                    request.night,
+                );
+                if let Ok(ref page) = rendered {
+                    *full = Some((request.hash, request.page, request.night, page.clone()));
+                }
+                rendered
+            }
+        }
+    };
+    rendered
+}
+
 fn spawn_raster_worker() -> (
     Sender<RasterRequest>,
     Sender<RasterRequest>,
@@ -1793,7 +2126,10 @@ fn spawn_raster_worker() -> (
     let (raster_tx, raster_request_rx) = mpsc::channel::<RasterRequest>();
     let (prefetch_tx, prefetch_request_rx) = mpsc::channel::<RasterRequest>();
     let (raster_result_tx, raster_rx) = mpsc::channel::<RasterResult>();
-    let mut cache: Vec<(u64, usize, u32, bool, pdf::RenderedPage)> = Vec::new();
+    // Display-sized pages: (hash, page, width, night, image).
+    let mut proxies: Vec<(u64, usize, u32, bool, pdf::RenderedPage)> = Vec::new();
+    // The one 600 dpi page a zoomed crop needs.
+    let mut full: Option<(u64, usize, bool, pdf::RenderedPage)> = None;
     let mut focus: Option<(u64, usize)> = None;
     std::thread::Builder::new()
         .name("mut-raster".to_string())
@@ -1818,47 +2154,28 @@ fn spawn_raster_worker() -> (
                 // A page turn made this neighbour stale.
                 continue;
             }
-            if cache.first().is_some_and(|entry| entry.0 != request.hash) {
-                cache.clear();
+            if proxies.first().is_some_and(|entry| entry.0 != request.hash) {
+                proxies.clear();
             }
-            if !request.prefetch && request.dpi == PREVIEW_DPI {
-                // Keep the window of warm pages tight, as a ring buffer would.
-                cache.retain(|entry| {
-                    entry.0 != request.hash
-                        || entry.2 != PREVIEW_DPI
-                        || entry.3 != request.night
-                        || entry.1.abs_diff(request.page) <= PREFETCH_PAGES
-                });
+            if full.as_ref().is_some_and(|entry| entry.0 != request.hash) {
+                full = None;
             }
 
-            let rendered = if let Some((_, _, _, _, page)) = cache.iter().find(|entry| {
-                entry.0 == request.hash
-                    && entry.1 == request.page
-                    && entry.2 == request.dpi
-                    && entry.3 == request.night
-            }) {
-                Ok(page.clone())
-            } else {
-                let rendered =
-                    pdf::render_page(request.pdf, request.page, request.dpi, request.night);
-                if let Ok(ref page) = rendered {
-                    cache.insert(
-                        0,
-                        (
-                            request.hash,
-                            request.page,
-                            request.dpi,
-                            request.night,
-                            page.clone(),
-                        ),
-                    );
-                    cache.truncate(24);
-                }
-                rendered
-            };
+            let started = Instant::now();
+            let rendered = rasterize(&request, &mut proxies, &mut full);
+            tracing::debug!(
+                page = request.page,
+                scale = ?request.scale,
+                prefetch = request.prefetch,
+                ms = started.elapsed().as_millis(),
+                ok = rendered.is_ok(),
+                "raster"
+            );
             let result = RasterResult {
+                id: request.id,
+                hash: request.hash,
                 page: request.page,
-                dpi: request.dpi,
+                scale: request.scale,
                 night: request.night,
                 prefetch: request.prefetch,
                 rendered,
@@ -1882,6 +2199,14 @@ fn fnv(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    left == right
+        || match (left.canonicalize(), right.canonicalize()) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => left.ends_with(right) || right.ends_with(left),
+        }
 }
 
 fn is_global(id: &str) -> bool {
@@ -2372,6 +2697,7 @@ mod tests {
         app.apply_report(BuildReport {
             success: false,
             pdf: None,
+            synctex: None,
             problems: vec![Problem {
                 line: 4,
                 severity: Severity::Error,
@@ -2449,14 +2775,53 @@ mod tests {
     }
 
     #[test]
+    fn highlight_maps_a_page_rect_to_cells() {
+        let image = PreviewImage {
+            png: Arc::new(vec![0; 8]),
+            width: 800,
+            height: 1000,
+            page_width: 595.0,
+            page_height: 842.0,
+            page: 0,
+            scale: RasterScale::Full,
+            night: false,
+        };
+        let placement = PreviewPlacement {
+            upload: PreviewUpload {
+                page: 0,
+                scale: RasterScale::Full,
+                night: false,
+                length: 8,
+            },
+            source: (0, 0, 800, 1000),
+            cells: (40, 50),
+            at: (50, 2),
+        };
+        let rect = crate::tex::synctex::PageRect {
+            page: 0,
+            x: 100.0,
+            y: 200.0,
+            width: 200.0,
+            height: 10.0,
+        };
+        let ((width, height), (column, row)) =
+            App::highlight_cells(&image, placement, rect).expect("a rectangle");
+        assert!(width >= 1 && height >= 1);
+        assert!((50..90).contains(&column));
+        assert!((2..52).contains(&row));
+    }
+
+    #[test]
     fn preview_geometry_fits_the_page_and_crops_when_zoomed() {
         let mut app = App::with_size(None, 120, 40);
         let image = PreviewImage {
             png: Arc::new(vec![0; 8]),
             width: 800,
             height: 1000,
+            page_width: 595.0,
+            page_height: 842.0,
             page: 0,
-            dpi: 200,
+            scale: RasterScale::Full,
             night: false,
         };
         app.preview.image = Some(Arc::new(image));
