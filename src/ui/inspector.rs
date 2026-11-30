@@ -3,6 +3,8 @@
 
 //! The inspector: problems and the build log.
 
+use std::fmt::Write as _;
+
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -17,7 +19,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let focused = app.focus == Focus::Inspector;
     let border = if focused { theme.accent } else { theme.border };
 
-    let compact = area.width < 44;
+    let compact = area.width < 56;
     let problems = match app.problems.len() {
         0 => (if compact { " Prob " } else { " Problems " }).to_string(),
         count => {
@@ -35,13 +37,15 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     } else {
         format!(" Preview {}/{} ", app.preview.page + 1, app.preview.pages)
     };
+    let outline = if compact { " Outl " } else { " Outline " };
     let mut title = Vec::new();
     for (index, (label, tab)) in [
         (problems.as_str(), InspectorTab::Problems),
         (" Log ", InspectorTab::Log),
         (preview.as_str(), InspectorTab::Preview),
         (" Files ", InspectorTab::Files),
-        (" Outline ", InspectorTab::Outline),
+        (outline, InspectorTab::Outline),
+        (" Git ", InspectorTab::Git),
     ]
     .into_iter()
     .enumerate()
@@ -75,6 +79,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         InspectorTab::Preview => render_preview(app, frame, content_area, theme),
         InspectorTab::Files => render_files(app, frame, content_area, theme),
         InspectorTab::Outline => render_outline(app, frame, content_area, theme),
+        InspectorTab::Git => render_git(app, frame, content_area, theme),
     }
 
     let hint = match app.inspector.tab {
@@ -82,6 +87,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         InspectorTab::Log => " j/k scroll  Esc editor",
         InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  i invert  Esc",
         InspectorTab::Files => " Enter open  r root  f filter  Esc editor",
+        InspectorTab::Git => " Enter diff  s stage  u unstage  c commit  l log  b blame  r refresh",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -238,7 +244,15 @@ fn render_files(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             "  "
         };
         let root = if entry.is_root_file { " [root]" } else { "" };
-        let text = format!(" {indent}{marker}{name}{root}");
+        let git = if entry.is_dir {
+            "  ".to_string()
+        } else {
+            app.git_status
+                .as_ref()
+                .and_then(|status| status.files.iter().find(|file| file.path == entry.path))
+                .map_or_else(|| "  ".to_string(), |file| format!("{} ", file.marker()))
+        };
+        let text = format!(" {indent}{marker}{git}{name}{root}");
         let text: String = text.chars().take(width).collect();
         let colour = if entry.is_dir {
             theme.dim
@@ -304,6 +318,82 @@ fn render_outline(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(theme.bg)),
         area,
+    );
+}
+
+fn render_git(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    let Some(status) = &app.git_status else {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                " Not a git repository",
+                Style::default().fg(theme.dim).bg(theme.bg),
+            )))
+            .style(Style::default().bg(theme.bg)),
+            area,
+        );
+        return;
+    };
+
+    let [header_area, list_area] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    let mut head = format!(" {} ", status.branch);
+    if status.ahead > 0 {
+        let _ = write!(head, "+{} ", status.ahead);
+    }
+    if status.behind > 0 {
+        let _ = write!(head, "-{} ", status.behind);
+    }
+    if status.files.is_empty() {
+        head.push_str(" clean");
+    } else {
+        let _ = write!(head, " {} changed", status.files.len());
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            head,
+            Style::default().fg(theme.dim).bg(theme.bg),
+        )))
+        .style(Style::default().bg(theme.bg)),
+        header_area,
+    );
+
+    let visible = usize::from(list_area.height);
+    let selected = app.inspector.git_selected;
+    let offset = selected.saturating_sub(visible.saturating_sub(1));
+    let width = usize::from(list_area.width);
+    let mut lines = Vec::with_capacity(visible);
+    let root = &status.repo;
+    for (index, file) in status.files.iter().enumerate().skip(offset).take(visible) {
+        let is_selected = index == selected && app.focus == Focus::Inspector;
+        let background = if is_selected {
+            theme.selection_bg
+        } else {
+            theme.bg
+        };
+        let marker = file.marker();
+        let colour = match marker {
+            '?' => theme.warn,
+            'D' | 'U' => theme.err,
+            'A' => theme.ok,
+            _ => theme.accent,
+        };
+        let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
+        let text = format!(" {marker} {}", relative.display());
+        let text: String = text.chars().take(width).collect();
+        lines.push(Line::from(Span::styled(
+            text,
+            Style::default().fg(colour).bg(background),
+        )));
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            " Clean working tree",
+            Style::default().fg(theme.dim).bg(theme.bg),
+        )));
+    }
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        list_area,
     );
 }
 

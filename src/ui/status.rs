@@ -45,6 +45,19 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         base.fg(theme.fg),
     )];
 
+    if let Some(git) = &app.git_status {
+        spans.push(Span::styled(
+            format!(" {} ", git.branch),
+            base.fg(theme.accent),
+        ));
+        if git.ahead > 0 || git.behind > 0 {
+            spans.push(Span::styled(
+                format!("+{} -{} ", git.ahead, git.behind),
+                base.fg(theme.dim),
+            ));
+        }
+    }
+
     if app.buffer.modified() {
         spans.push(Span::styled(
             "•",

@@ -8,8 +8,8 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 6 of the rewrite: the workspace, the rebuild loop, the live page preview and
-SyncTeX. PhiTeX
+Phase 7 of the rewrite: the workspace, the rebuild loop, the live page preview,
+SyncTeX and git. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
@@ -37,8 +37,9 @@ title is ordinary terminal text.
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
 | `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
 | `Alt+4` / `Alt+5` | Inspector: files / outline |
+| `Alt+6` | Inspector: git |
 | `F2` / `F3` / `F4` | Inspector: problems / log / preview |
-| `F5` / `F6` | Inspector: files / outline |
+| `F5` / `F6` / `F7` | Inspector: files / outline / git |
 | `+` / `-` / `0` | Zoom in / out / fit (preview) |
 | `n` / `p` | Next / previous page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
@@ -58,6 +59,13 @@ jumps to the source. Open files, cursors and expanded directories are restored
 on the next start. Unsaved edits in an included section reach the next build
 without saving; files changed on disk are reread, and a clean buffer reloads
 while a dirty one keeps its text.
+
+When the workspace is inside a git repository, the branch and ahead/behind
+counts sit in the status line, the Files tree carries change markers, and the
+editor gutter marks added and changed lines after a save. The Git tab lists
+changes; Enter shows a diff, `s` stages, `u` unstages, `c` opens a commit
+prompt, `l` shows the log and `b` shows blame. Every git call runs on a worker
+thread.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

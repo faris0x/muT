@@ -21,7 +21,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let mut lines: Vec<Line> = Vec::with_capacity(rows);
     let mut last_line = usize::MAX;
     let mut line_text = String::new();
-    let number_width = usize::from(gutter.saturating_sub(1));
+    let number_width = usize::from(gutter.saturating_sub(2));
     let selection = app.selection_range();
 
     let first = app.scroll;
@@ -48,17 +48,31 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         let text_spans = row_spans(app, line, &line_text, span, selected_range, background);
 
         let number = if index == 0 {
-            format!("{:>number_width$} ", line + 1)
+            format!("{:>number_width$}", line + 1)
         } else {
-            format!("{:>number_width$} ", "·")
+            format!("{:>number_width$}", "·")
         };
         let number_style = if is_cursor_line {
             Style::default().fg(theme.accent).bg(background)
         } else {
             Style::default().fg(theme.dim).bg(background)
         };
+        let sign = if index == 0 {
+            app.git_gutter.get(&(line + 1)).copied().unwrap_or(' ')
+        } else {
+            ' '
+        };
+        let sign_style = match sign {
+            '+' => Style::default().fg(theme.ok).bg(background),
+            '~' => Style::default().fg(theme.warn).bg(background),
+            _ => Style::default().fg(theme.dim).bg(background),
+        };
 
-        let mut pieces = vec![Span::styled(number, number_style)];
+        let mut pieces = vec![
+            Span::styled(number, number_style),
+            Span::styled(sign.to_string(), sign_style),
+            Span::styled(" ", Style::default().bg(background)),
+        ];
         let mut used = usize::from(gutter);
         for piece in text_spans {
             used += piece.width;
