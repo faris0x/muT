@@ -10,7 +10,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
-pub const TITLE_DPI: u32 = 1200;
+pub const TITLE_DPI: u32 = 600;
 
 #[derive(Debug, Clone)]
 pub struct RenderedPage {

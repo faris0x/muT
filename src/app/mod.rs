@@ -108,9 +108,9 @@ const PREVIEW_DPI: u32 = 600;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
 /// The fit-page upload is rendered at this multiple of the pane's pixel width.
-/// The terminal cannot show more than one device pixel per cell pixel, so a
-/// page-sized upload is wasted work on every turn.
-const PROXY_OVERSAMPLE: u32 = 2;
+/// One means one source pixel per device pixel: Kitty does not resample the
+/// text, and thin strokes keep their weight instead of turning grey.
+const PROXY_OVERSAMPLE: u32 = 1;
 
 /// What resolution a raster request asks for.
 ///
@@ -1465,7 +1465,7 @@ impl App {
         let rect = crate::ui::preview_rect(self);
         let (cell_width, _) = crate::term::cell_size();
         let display = u32::from(rect.width.max(1)) * u32::from(cell_width.max(1));
-        (display * PROXY_OVERSAMPLE).clamp(600, 2800)
+        (display * PROXY_OVERSAMPLE).clamp(200, 2800)
     }
 
     /// Warm the raster cache for the pages on either side of the current one.
