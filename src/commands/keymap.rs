@@ -29,15 +29,7 @@ pub struct Keymap {
 impl Keymap {
     pub fn build(overrides: &BTreeMap<String, String>) -> Self {
         let mut keymap = Self::default();
-
-        for spec in REGISTRY {
-            for chord in spec.keys {
-                keymap.defaults.push(Binding {
-                    chord: *chord,
-                    id: spec.id,
-                });
-            }
-        }
+        let mut parsed: Vec<(Chord, &'static str)> = Vec::new();
 
         for (text, id) in overrides {
             let Some(chord) = parse_chord(text) else {
@@ -52,24 +44,42 @@ impl Keymap {
                     .push(format!("\"{text}\" names unknown command \"{id}\""));
                 continue;
             };
+            parsed.push((chord, spec.id));
+        }
 
+        // A command named in the config is fully reassigned: its defaults are
+        // dropped, so the old chord stops working.
+        let overridden: Vec<&str> = parsed.iter().map(|(_, id)| *id).collect();
+        for spec in REGISTRY {
+            if overridden.contains(&spec.id) {
+                continue;
+            }
+            for chord in spec.keys {
+                keymap.defaults.push(Binding {
+                    chord: *chord,
+                    id: spec.id,
+                });
+            }
+        }
+
+        for (chord, id) in parsed {
             if let Some(existing) = keymap
                 .overrides
                 .iter()
-                .find(|binding| binding.chord == chord && binding.id != spec.id)
+                .find(|binding| binding.chord == chord && binding.id != id)
             {
                 keymap.conflicts.push(format!(
                     "{} is bound to both {} and {}",
                     format_chord(chord),
                     existing.id,
-                    spec.id
+                    id
                 ));
                 keymap.overrides.retain(|binding| binding.chord != chord);
             }
             keymap
                 .overrides
-                .retain(|binding| !(binding.chord == chord && binding.id == spec.id));
-            keymap.overrides.push(Binding { chord, id: spec.id });
+                .retain(|binding| !(binding.chord == chord && binding.id == id));
+            keymap.overrides.push(Binding { chord, id });
         }
 
         for conflict in &keymap.conflicts {
@@ -237,8 +247,10 @@ mod tests {
             .unwrap();
         assert_eq!(spec.id, crate::commands::SAVE);
         let save_keys = keymap.keys_for(crate::commands::SAVE);
-        assert!(save_keys.contains(&Chord::new(KeyCode::Char('k'), KeyModifiers::CONTROL)));
-        assert!(save_keys.contains(&Chord::new(KeyCode::Char('s'), KeyModifiers::CONTROL)));
+        assert_eq!(
+            save_keys,
+            vec![Chord::new(KeyCode::Char('k'), KeyModifiers::CONTROL)]
+        );
     }
 
     #[test]
@@ -262,7 +274,16 @@ mod tests {
         overrides.insert("alt+k".to_string(), "edit.undo".to_string());
         let keymap = Keymap::build(&overrides);
         assert!(keymap.conflicts().is_empty());
-        assert_eq!(keymap.keys_for(crate::commands::UNDO).len(), 3);
+        assert_eq!(keymap.keys_for(crate::commands::UNDO).len(), 2);
+    }
+
+    #[test]
+    fn alt_l_opens_the_license() {
+        let keymap = Keymap::build(&BTreeMap::new());
+        let spec = keymap
+            .lookup(key(KeyCode::Char('l'), KeyModifiers::ALT))
+            .unwrap();
+        assert_eq!(spec.id, crate::commands::LICENSE);
     }
 
     #[test]

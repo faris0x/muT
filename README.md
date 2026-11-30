@@ -69,6 +69,8 @@ card once per session and keeps working either way.
 | `Esc` | Clear a selection; otherwise open Settings (editor) |
 | `Tab` / `Shift+Tab` in Settings | Next / previous tab |
 | `f` in the license | Switch between the summary and the full terms |
+| `Alt+L` | Open the licence |
+| `Ctrl+Shift+R` | Reset keybindings, after a confirmation card |
 
 The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
 included section opens inside the paper that includes it. The Files tab shows
@@ -100,15 +102,21 @@ image is never retransmitted during a resize, only re-placed.
 GIFs animate at their own frame delays. Images scale in both directions to fit
 the editor pane, so a small screenshot and a large one both use the space.
 
-Esc in the editor opens Settings. About is a centred identity card with the
-boxed `μT` logo, version, credit and licence. Editor changes tab width and
-scrolloff, Build toggles automatic builds and the delay, Appearance cycles
-frost, ember, paper and monochrome live, and Keys lists every command, where
-Enter then a chord rebinds it. Every change is written to
+Esc in the editor opens Settings. About is a centred identity card: `μT` is
+typeset by the embedded engine in the active accent, inside a rounded square
+with a transparent background, then a rule, the version, "Made with <3 by
+Faris AlFarhan" with the heart in red, the licence, and a bottom-centred
+copyright. Tab switches section, Left and Right pick a field, Up and Down
+change it. Editor handles tab width and scrolloff, Build handles automatic
+builds and the delay, Appearance cycles frost, ember, paper and monochrome
+live, and Keys lists every command; Enter then a chord fully reassigns it, so
+the old key stops working. Ctrl+Shift+R opens a confirmation card before
+clearing every override. Every change is written to
 `$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
-committing. The command palette's `Extra: License` opens the licence, and `f`
-there expands the full terms. The keybinding card is a centred table with
-right-aligned keys and left-aligned descriptions.
+committing. The command palette's `Extra: License` opens the licence, `Alt+L`
+opens it directly, and `f` expands the full terms. The keybinding card is a
+centred table with right-aligned keys, a vertical bar, and left-aligned
+descriptions.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.
@@ -174,8 +182,10 @@ files = "shelf"             # shelf: no TeX install | texlive: kpathsea
 ```
 
 Bindings are resolved from the command registry, so every action in the
-editor has a stable id. A binding that names an unknown command, or a chord
-that cannot be parsed, is reported in the log instead of failing silently.
+editor has a stable id. A command named in `[keys]` is fully reassigned: its
+default chords are dropped and the configured chord replaces them. A binding
+that names an unknown command, or a chord that cannot be parsed, is reported
+in the log instead of failing silently.
 
 ## Design
 

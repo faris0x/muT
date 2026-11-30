@@ -11,6 +11,7 @@ pub mod inspector;
 pub mod license;
 pub mod logo;
 pub mod palette;
+pub mod reset;
 pub mod settings;
 pub mod setup;
 pub mod status;
@@ -91,6 +92,7 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::Commit(state) => commit::render(app, frame, area, state),
             Overlay::License(state) => license::render(app, frame, area, state),
             Overlay::Settings(state) => settings::render(app, frame, area, state),
+            Overlay::ResetKeys => reset::render(app, frame, area),
         }
     }
 

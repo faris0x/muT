@@ -100,6 +100,7 @@ pub enum Overlay {
     Commit(CommitState),
     License(LicenseState),
     Settings(SettingsState),
+    ResetKeys,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,6 +597,7 @@ impl App {
             app.open_image(path);
         }
         app.restore_workspace(target_path.as_deref(), restore);
+        app.request_logo();
         app
     }
 
@@ -1353,6 +1355,7 @@ impl App {
             commands::LICENSE => {
                 self.overlay = Some(Overlay::License(LicenseState::default()));
             }
+            commands::RESET_KEYS => self.overlay = Some(Overlay::ResetKeys),
             commands::BUILD => self.build(true),
             commands::TOGGLE_INSPECTOR => self.toggle_inspector(),
             commands::FOCUS_EDITOR => self.focus_editor(),
@@ -2741,6 +2744,14 @@ impl App {
                     close = true;
                 }
             }
+            Overlay::ResetKeys => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    self.reset_keys_now();
+                    close = true;
+                }
+                _ => {}
+            },
         }
 
         if close {
@@ -2833,25 +2844,13 @@ impl App {
         match state.tab {
             1 => {
                 match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => {
+                    KeyCode::Left | KeyCode::Char('h') => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
+                    KeyCode::Right | KeyCode::Char('l') => {
                         state.field = (state.field + 1).min(1);
                     }
-                    KeyCode::Left | KeyCode::Char('h') => match state.field {
-                        0 => {
-                            self.config.editor.tab_width =
-                                self.config.editor.tab_width.saturating_sub(1).max(1);
-                            self.rebuild_wrap();
-                            self.ensure_visible();
-                        }
-                        _ => {
-                            self.config.editor.scrolloff =
-                                self.config.editor.scrolloff.saturating_sub(1);
-                        }
-                    },
-                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => match state.field {
+                    KeyCode::Up | KeyCode::Char('k') | KeyCode::Enter => match state.field {
                         0 => {
                             self.config.editor.tab_width =
                                 (self.config.editor.tab_width + 1).min(16);
@@ -2863,31 +2862,31 @@ impl App {
                                 (self.config.editor.scrolloff + 1).min(20);
                         }
                     },
+                    KeyCode::Down | KeyCode::Char('j') => match state.field {
+                        0 => {
+                            self.config.editor.tab_width =
+                                self.config.editor.tab_width.saturating_sub(1).max(1);
+                            self.rebuild_wrap();
+                            self.ensure_visible();
+                        }
+                        _ => {
+                            self.config.editor.scrolloff =
+                                self.config.editor.scrolloff.saturating_sub(1);
+                        }
+                    },
                     _ => {}
                 }
                 self.persist_settings();
             }
             2 => {
                 match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => {
+                    KeyCode::Left | KeyCode::Char('h') => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
+                    KeyCode::Right | KeyCode::Char('l') => {
                         state.field = (state.field + 1).min(1);
                     }
-                    KeyCode::Left | KeyCode::Char('h') => match state.field {
-                        0 => {
-                            self.config.build.auto = !self.config.build.auto;
-                            if !self.config.build.auto {
-                                self.build_due = None;
-                            }
-                        }
-                        _ => {
-                            self.config.build.delay_ms =
-                                self.config.build.delay_ms.saturating_sub(50).max(50);
-                        }
-                    },
-                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => match state.field {
+                    KeyCode::Up | KeyCode::Char('k') => match state.field {
                         0 => {
                             self.config.build.auto = !self.config.build.auto;
                             if !self.config.build.auto {
@@ -2899,13 +2898,29 @@ impl App {
                                 (self.config.build.delay_ms + 50).min(5000);
                         }
                     },
+                    KeyCode::Down | KeyCode::Char('j') => match state.field {
+                        0 => {
+                            self.config.build.auto = !self.config.build.auto;
+                            if !self.config.build.auto {
+                                self.build_due = None;
+                            }
+                        }
+                        _ => {
+                            self.config.build.delay_ms =
+                                self.config.build.delay_ms.saturating_sub(50).max(50);
+                        }
+                    },
                     _ => {}
                 }
                 self.persist_settings();
             }
             3 => match key.code {
-                KeyCode::Left | KeyCode::Char('h') => self.cycle_theme(false),
-                KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => self.cycle_theme(true),
+                KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => {
+                    self.cycle_theme(false);
+                }
+                KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') | KeyCode::Enter => {
+                    self.cycle_theme(true);
+                }
                 _ => {}
             },
             4 => match key.code {
@@ -2937,6 +2952,13 @@ impl App {
         false
     }
 
+    fn reset_keys_now(&mut self) {
+        self.config.keys.clear();
+        self.keymap = self.config.keymap();
+        self.persist_settings();
+        self.set_message("Keybindings reset to defaults");
+    }
+
     fn persist_settings(&mut self) {
         if !self.persist {
             self.set_message("Settings applied");
@@ -2952,6 +2974,7 @@ impl App {
         let name = self.config.theme.name.clone();
         self.theme = theme::by_name(&name);
         self.syntax = SyntaxCache::new(&name);
+        self.request_logo();
         self.prepare();
         self.dirty = true;
     }
@@ -2974,14 +2997,27 @@ impl App {
 
     fn open_settings(&mut self) {
         self.overlay = Some(Overlay::Settings(SettingsState::default()));
-        if self.persist && kitty::available() && self.logo.is_none() && self.logo_rx.is_none() {
-            let (tx, rx) = mpsc::channel();
-            self.logo_rx = Some(rx);
-            self.logo_pending = true;
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::ui::logo::cached());
-            });
+        self.request_logo();
+    }
+
+    /// Typeset the logo in the current accent, once per accent per process.
+    fn request_logo(&mut self) {
+        let accent = theme::accent_rgb(&self.theme);
+        if self.logo.as_ref().is_some_and(|logo| logo.accent == accent) {
+            return;
         }
+        if !self.persist || !kitty::available() || self.logo_rx.is_some() {
+            return;
+        }
+        self.logo = None;
+        self.logo_pending = true;
+        let (tx, rx) = mpsc::channel();
+        self.logo_rx = Some(rx);
+        std::thread::spawn(move || {
+            let current = crate::ui::logo::cached(accent);
+            let _ = tx.send(current);
+            crate::ui::logo::preload(accent);
+        });
     }
 
     fn poll_logo(&mut self) {
@@ -2993,6 +3029,8 @@ impl App {
                 self.logo = logo;
                 self.logo_pending = false;
                 self.logo_rx = None;
+                // The theme may have changed while this was typesetting.
+                self.request_logo();
                 self.dirty = true;
             }
             Err(TryRecvError::Empty) => {}
@@ -3022,6 +3060,11 @@ impl App {
             return Ok(());
         };
         let Some(logo) = self.logo.clone() else {
+            if self.logo_placed {
+                kitty::delete_image(out, LOGO_ID)?;
+                self.logo_placed = false;
+                self.logo_placement = None;
+            }
             return Ok(());
         };
         let (cell_width, cell_height) = crate::term::cell_size();
@@ -4153,6 +4196,8 @@ fn is_global(id: &str) -> bool {
             | commands::INSPECTOR_FILES
             | commands::INSPECTOR_OUTLINE
             | commands::INSPECTOR_GIT
+            | commands::LICENSE
+            | commands::RESET_KEYS
     )
 }
 
@@ -4520,7 +4565,7 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_binding_adds_a_key() {
+    fn a_configured_binding_replaces_the_defaults() {
         let config: Config = toml::from_str(
             r#"
             [keys]
@@ -4539,7 +4584,7 @@ mod tests {
         app.handle_key(key(KeyCode::Char('b')));
 
         app.handle_key(ctrl('s'));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ab");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
 
         app.handle_key(key(KeyCode::Char('c')));
         app.handle_key(ctrl('d'));
@@ -4759,19 +4804,38 @@ mod tests {
         app.focus = Focus::Editor;
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
-        // Editor: tab width follows the arrows.
+        // Editor: up and down change the selected field.
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let before = app.config.editor.tab_width;
-        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(app.config.editor.tab_width, before + 1);
 
-        // Appearance: the third tab after Editor, then Right cycles frost.
+        // Appearance: up cycles the theme.
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let before = app.config.theme.name.clone();
-        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_ne!(app.config.theme.name, before);
         assert_ne!(app.theme.bg, crate::ui::theme::by_name(&before).bg);
+    }
+
+    #[test]
+    fn resetting_keybindings_asks_first() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.config
+            .keys
+            .insert("ctrl+k".to_string(), "file.save".to_string());
+        app.keymap = app.config.keymap();
+        app.dispatch(commands::RESET_KEYS);
+        assert!(matches!(app.overlay, Some(Overlay::ResetKeys)));
+        assert!(!app.config.keys.is_empty());
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.config.keys.is_empty());
+        app.dispatch(commands::RESET_KEYS);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.config.keys.is_empty());
+        assert!(app.overlay.is_none());
     }
 
     #[test]

@@ -73,6 +73,12 @@ entrypoints and the default. The root also holds \fIREADME.md\fR,
 .B Alt+6 / F7
 Inspector: git.
 .TP
+.B Alt+L
+Open the licence.
+.TP
+.B Ctrl+Shift+R
+Open a confirmation card to reset every keybinding to its default.
+.TP
 .B Esc
 In the editor, clear a selection, then open Settings. In the inspector,
 return to the editor.
@@ -114,6 +120,10 @@ Defaults:
 name = "frost"
 .PP
 Themes: frost, ember, paper and monochrome.
+.PP
+A command named under \fI[keys]\fR is fully reassigned: its default chords are
+dropped and the configured chord replaces them. The Settings card can capture
+a chord without editing the file by hand.
 .IP
 [editor]
 tab_width = 4

@@ -36,6 +36,14 @@ pub fn by_name(name: &str) -> Theme {
     }
 }
 
+/// The accent role as bytes, for the typeset logo.
+pub fn accent_rgb(theme: &Theme) -> [u8; 3] {
+    match theme.accent {
+        Color::Rgb(red, green, blue) => [red, green, blue],
+        _ => [255, 255, 255],
+    }
+}
+
 /// Cold blue-grey, the default.
 pub fn frost() -> Theme {
     Theme {

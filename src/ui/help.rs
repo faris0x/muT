@@ -132,7 +132,7 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     ));
-    let inner = card::frame(frame, rect, title, &theme);
+    let inner = card::frame_centred(frame, rect, title, &theme);
 
     let [content_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
@@ -160,4 +160,40 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
         .style(Style::default().bg(theme.bg)),
         footer_area,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn the_table_is_centred() {
+        let keymap = Keymap::build(&BTreeMap::new());
+        let lines = content(&keymap, 82);
+        let mut min = usize::MAX;
+        let mut max = 0;
+        for line in &lines {
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
+            let trimmed = text.trim();
+            if !trimmed.contains("  ") {
+                continue;
+            }
+            let start = text.len() - text.trim_start().len();
+            let end = text.trim_end().len();
+            min = min.min(start);
+            max = max.max(end);
+        }
+        assert!(min != usize::MAX, "no table rows");
+        let centre = usize::midpoint(min, max);
+        assert!(
+            (i32::try_from(centre).unwrap() - 41).abs() <= 2,
+            "table centre {centre}"
+        );
+    }
 }

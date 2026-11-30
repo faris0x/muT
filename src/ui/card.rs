@@ -3,7 +3,7 @@
 
 //! Floating cards: the dimmed backdrop, a centred rect and the card frame.
 
-use ratatui::layout::Rect;
+use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Clear};
@@ -25,12 +25,28 @@ pub fn centred(area: Rect, width: u16, height: u16) -> Rect {
 
 /// Draw the card frame and return its inner rect.
 pub fn frame(frame: &mut Frame, area: Rect, title: Line<'static>, theme: &Theme) -> Rect {
+    frame_aligned(frame, area, title, theme, Alignment::Left)
+}
+
+/// A card whose title sits in the middle of the top border.
+pub fn frame_centred(frame: &mut Frame, area: Rect, title: Line<'static>, theme: &Theme) -> Rect {
+    frame_aligned(frame, area, title, theme, Alignment::Center)
+}
+
+fn frame_aligned(
+    frame: &mut Frame,
+    area: Rect,
+    title: Line<'static>,
+    theme: &Theme,
+    alignment: Alignment,
+) -> Rect {
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.border))
         .style(Style::default().bg(theme.bg))
-        .title(title);
+        .title(title)
+        .title_alignment(alignment);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     inner

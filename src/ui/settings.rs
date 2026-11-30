@@ -5,7 +5,7 @@
 //! is ever written from here.
 
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
@@ -17,7 +17,7 @@ use crate::ui::card;
 use crate::ui::theme;
 
 const TABS: [&str; 5] = ["About", "Editor", "Build", "Appearance", "Keys"];
-const ABOUT_HEIGHT: u16 = 8;
+const ABOUT_HEIGHT: u16 = 9;
 const LOGO_ROWS: u16 = 4;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
@@ -82,11 +82,11 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     let footer = if let Some(id) = &state.capture {
         format!(" Press a key for {id}   Esc cancel ")
     } else if state.tab == 4 {
-        " Enter rebind   j/k select   Tab tab   Esc close".to_string()
+        " Enter rebind   ↑/↓ select   Tab section   Esc close".to_string()
     } else if state.tab == 0 {
-        " Tab tab   Esc close".to_string()
+        " Tab section   Esc close".to_string()
     } else {
-        " Tab tab   j/k field   ←/→ change   Esc close".to_string()
+        " Tab section   ←/→ field   ↑/↓ change   Esc close".to_string()
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -117,15 +117,26 @@ fn render_about(app: &App, frame: &mut Frame, area: Rect) {
         lines.push(Line::from(Span::styled("╰──────╯", logo_style)));
         lines.push(Line::from(""));
     }
+    lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         format!("Version {}", env!("CARGO_PKG_VERSION")),
         Style::default().fg(theme.fg).bg(theme.bg),
     )));
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Made with <3 by Faris Alfarhan",
-        Style::default().fg(theme.fg).bg(theme.bg),
-    )));
+    lines.push(Line::from(vec![
+        Span::styled("Made with ", Style::default().fg(theme.fg).bg(theme.bg)),
+        Span::styled(
+            "<3",
+            Style::default()
+                .fg(Color::Rgb(0xFF, 0xC5, 0xD3))
+                .bg(theme.bg)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            " by Faris Alfarhan",
+            Style::default().fg(theme.fg).bg(theme.bg),
+        ),
+    ]));
     lines.push(Line::from(Span::styled(
         "Licensed AGPL-3.0 only",
         Style::default().fg(theme.fg).bg(theme.bg),
@@ -289,16 +300,32 @@ fn render_keys(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) 
     let base = Style::default().bg(theme.bg);
     let [header_area, list_area] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    let visible = usize::from(list_area.height);
+    let width = usize::from(list_area.width);
+    let key_width = REGISTRY
+        .iter()
+        .map(|spec| {
+            app.keymap
+                .keys_for(spec.id)
+                .iter()
+                .map(|chord| format_chord(*chord))
+                .collect::<Vec<_>>()
+                .join(", ")
+                .chars()
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+        .min(28);
+    let title_width = width.saturating_sub(key_width + 2).max(1);
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            format!(" {:<44} {}", "Command", "Key"),
+            format!(" {:<title_width$} {:<key_width$}", "Command", "Key"),
             Style::default().fg(theme.dim).bg(theme.bg),
         )))
         .style(base),
         header_area,
     );
-    let visible = usize::from(list_area.height);
-    let width = usize::from(list_area.width);
     let offset = state.selected.saturating_sub(visible.saturating_sub(1));
     let mut lines = Vec::with_capacity(visible);
     for (index, spec) in REGISTRY.iter().enumerate().skip(offset).take(visible) {
@@ -315,7 +342,6 @@ fn render_keys(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) 
             .map(|chord| format_chord(*chord))
             .collect::<Vec<_>>()
             .join(", ");
-        let title_width = width.saturating_sub(24);
         let title: String = spec.title.chars().take(title_width).collect();
         let text = format!(" {title:<title_width$} {keys}");
         let text: String = text.chars().take(width).collect();

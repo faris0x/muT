@@ -49,6 +49,7 @@ pub const QUIT: &str = "app.quit";
 pub const PALETTE: &str = "app.palette";
 pub const HELP: &str = "app.help";
 pub const LICENSE: &str = "app.license";
+pub const RESET_KEYS: &str = "app.reset_keys";
 pub const REDRAW: &str = "app.redraw";
 pub const BUILD: &str = "build.run";
 pub const TOGGLE_INSPECTOR: &str = "view.toggle_inspector";
@@ -123,7 +124,16 @@ pub static REGISTRY: &[CommandSpec] = &[
         id: LICENSE,
         title: "Extra: License",
         category: Category::App,
-        keys: &[],
+        keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::ALT)],
+    },
+    CommandSpec {
+        id: RESET_KEYS,
+        title: "Reset keybindings",
+        category: Category::App,
+        keys: &[Chord::new(
+            KeyCode::Char('r'),
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        )],
     },
     CommandSpec {
         id: BUILD,
