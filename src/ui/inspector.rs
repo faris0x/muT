@@ -423,13 +423,13 @@ fn render_git(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
 fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let message = if app.preview.pdf.is_none() {
-        " No preview yet. Build with Ctrl+B."
+        "No preview yet. Build with Ctrl+B."
     } else if let Some(error) = &app.preview.error {
         error.as_str()
     } else if app.preview_hidden {
-        " Resizing…"
+        "Resizing…"
     } else if app.preview.image.is_none() {
-        " Rendering…"
+        "Rendering…"
     } else {
         ""
     };
@@ -443,6 +443,7 @@ fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             message,
             Style::default().fg(colour).bg(theme.bg),
         )))
+        .alignment(ratatui::layout::Alignment::Center)
         .style(Style::default().bg(theme.bg)),
         area,
     );

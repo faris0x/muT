@@ -66,7 +66,8 @@ card once per session and keeps working either way.
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |
 | `Tab` | Four spaces |
-| `Esc` | Clear the selection or close a prompt |
+| `Esc` | Settings in the editor; close a card, prompt or selection |
+| `f` in the license | Switch between the summary and the full terms |
 
 The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
 included section opens inside the paper that includes it. The Files tab shows
@@ -94,6 +95,15 @@ you into a text editor; open any text file to return to editing. Resizing the
 inspector removes the page from the screen immediately, then waits half a
 second after the last Shift+Left or Shift+Right before rendering it again. The
 image is never retransmitted during a resize, only re-placed.
+
+GIFs animate at their own frame delays. Images scale in both directions to fit
+the editor pane, so a small screenshot and a large one both use the space.
+
+Esc in the editor opens Settings. About shows the version, the embedded engine
+and the current project; Editor, Build, Appearance and Keys show the live
+values, read-only for now. The command palette's `Extra: License` opens the
+licence, and `f` there expands the full terms. The keybinding card is a centred
+table with right-aligned keys and left-aligned descriptions.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

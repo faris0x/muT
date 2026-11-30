@@ -8,7 +8,9 @@ pub mod commit;
 pub mod editor;
 pub mod help;
 pub mod inspector;
+pub mod license;
 pub mod palette;
+pub mod settings;
 pub mod setup;
 pub mod status;
 pub mod syntax;
@@ -86,6 +88,8 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::Help(state) => help::render(app, frame, area, state),
             Overlay::Text(state) => text_card::render(app, frame, area, state),
             Overlay::Commit(state) => commit::render(app, frame, area, state),
+            Overlay::License(state) => license::render(app, frame, area, state),
+            Overlay::Settings(state) => settings::render(app, frame, area, state),
         }
     }
 

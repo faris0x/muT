@@ -32,7 +32,8 @@ check-tty: build
 prefix ?= $(HOME)/.local
 install: release
 	mkdir -p $(prefix)/bin $(prefix)/share/applications $(prefix)/share/man/man1 $(prefix)/share/icons/hicolor/scalable/apps
-	cp target/release/mut $(prefix)/bin/mut
+	install -m 755 target/release/mut $(prefix)/bin/.mut.new
+	mv -f $(prefix)/bin/.mut.new $(prefix)/bin/mut
 	cp resources/mut.desktop $(prefix)/share/applications/mut.desktop
 	cp resources/mut.1 $(prefix)/share/man/man1/mut.1
 	cp resources/mut.svg $(prefix)/share/icons/hicolor/scalable/apps/mut.svg

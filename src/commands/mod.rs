@@ -48,6 +48,7 @@ pub struct CommandSpec {
 pub const QUIT: &str = "app.quit";
 pub const PALETTE: &str = "app.palette";
 pub const HELP: &str = "app.help";
+pub const LICENSE: &str = "app.license";
 pub const REDRAW: &str = "app.redraw";
 pub const BUILD: &str = "build.run";
 pub const TOGGLE_INSPECTOR: &str = "view.toggle_inspector";
@@ -117,6 +118,12 @@ pub static REGISTRY: &[CommandSpec] = &[
             Chord::new(KeyCode::F(1), KeyModifiers::NONE),
             Chord::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
         ],
+    },
+    CommandSpec {
+        id: LICENSE,
+        title: "Extra: License",
+        category: Category::App,
+        keys: &[],
     },
     CommandSpec {
         id: BUILD,

@@ -62,6 +62,18 @@ pub struct HelpState {
     pub scroll: usize,
 }
 
+#[derive(Debug, Default)]
+pub struct LicenseState {
+    pub full: bool,
+    pub scroll: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct SettingsState {
+    pub tab: usize,
+    pub scroll: usize,
+}
+
 pub struct TextView {
     pub title: String,
     pub lines: Vec<String>,
@@ -80,6 +92,8 @@ pub enum Overlay {
     Help(HelpState),
     Text(TextView),
     Commit(CommitState),
+    License(LicenseState),
+    Settings(SettingsState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +181,11 @@ struct ImagePlacement {
     at: (u16, u16),
 }
 
+struct ImageFrame {
+    rgba: Arc<Vec<u8>>,
+    delay: Duration,
+}
+
 /// An image opened in the editor pane. JPEG, GIF and the rest are decoded
 /// here; Kitty only receives raw RGBA or PNG.
 pub struct ImageView {
@@ -174,8 +193,10 @@ pub struct ImageView {
     pub name: String,
     pub width: u32,
     pub height: u32,
-    rgba: Arc<Vec<u8>>,
-    uploaded: bool,
+    frames: Vec<ImageFrame>,
+    frame: usize,
+    next_frame: Option<Instant>,
+    uploaded_frame: Option<usize>,
     placement: Option<ImagePlacement>,
 }
 
@@ -693,21 +714,13 @@ impl App {
                 return false;
             }
         };
-        let decoded = match image::load_from_memory(&bytes) {
-            Ok(image) => image,
+        let (frames, width, height) = match decode_image(&bytes) {
+            Ok(decoded) => decoded,
             Err(error) => {
                 self.set_message(format!("Cannot decode {}: {error}", path.display()));
                 return false;
             }
         };
-        // A huge screenshot should not become a 300 MB pixel buffer.
-        let decoded = if u64::from(decoded.width()) * u64::from(decoded.height()) > 40_000_000 {
-            decoded.resize(4096, 4096, image::imageops::FilterType::Triangle)
-        } else {
-            decoded
-        };
-        let rgba = decoded.to_rgba8();
-        let (width, height) = rgba.dimensions();
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -725,13 +738,20 @@ impl App {
         self.anchor = None;
         self.goal = None;
         self.rebuild_wrap();
+        let next_frame = if frames.len() > 1 {
+            Some(Instant::now() + frames[0].delay)
+        } else {
+            None
+        };
         self.image = Some(ImageView {
             path: path.to_path_buf(),
             name,
             width,
             height,
-            rgba: Arc::new(rgba.into_raw()),
-            uploaded: false,
+            frames,
+            frame: 0,
+            next_frame,
+            uploaded_frame: None,
             placement: None,
         });
         self.focus = Focus::Inspector;
@@ -1143,6 +1163,7 @@ impl App {
             self.tick_project();
             self.tick_build();
             self.tick_preview();
+            self.tick_image();
             self.poll_preview();
             self.poll_git();
             if self.last_disk_check.elapsed() > Duration::from_millis(600) {
@@ -1191,7 +1212,7 @@ impl App {
         self.preview_active = 0;
         self.preview_reset = true;
         if let Some(image) = &mut self.image {
-            image.uploaded = false;
+            image.uploaded_frame = None;
             image.placement = None;
         }
         self.rebuild_wrap();
@@ -1237,6 +1258,13 @@ impl App {
             } else {
                 self.handle_prompt_key(key);
             }
+            self.prepare();
+            self.dirty = true;
+            return;
+        }
+
+        if key.code == KeyCode::Esc && self.focus == Focus::Editor && self.image.is_none() {
+            self.overlay = Some(Overlay::Settings(SettingsState::default()));
             self.prepare();
             self.dirty = true;
             return;
@@ -1296,6 +1324,9 @@ impl App {
             commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
             commands::PALETTE => self.open_palette(),
             commands::HELP => self.open_help(),
+            commands::LICENSE => {
+                self.overlay = Some(Overlay::License(LicenseState::default()));
+            }
             commands::BUILD => self.build(true),
             commands::TOGGLE_INSPECTOR => self.toggle_inspector(),
             commands::FOCUS_EDITOR => self.focus_editor(),
@@ -1898,6 +1929,26 @@ impl App {
         }
     }
 
+    fn tick_image(&mut self) {
+        let Some(image) = self.image.as_mut() else {
+            return;
+        };
+        if image.frames.len() < 2 {
+            return;
+        }
+        let Some(due) = image.next_frame else {
+            return;
+        };
+        if Instant::now() < due {
+            return;
+        }
+        image.frame = (image.frame + 1) % image.frames.len();
+        image.next_frame = Some(Instant::now() + image.frames[image.frame].delay);
+        image.uploaded_frame = None;
+        image.placement = None;
+        self.dirty = true;
+    }
+
     fn tick_project(&mut self) {
         if self.project_due.is_some_and(|due| Instant::now() >= due) {
             self.project_due = None;
@@ -2451,10 +2502,17 @@ impl App {
         if image.placement == Some(placement) {
             return Ok(());
         }
-        if !image.uploaded {
+        if image.uploaded_frame != Some(image.frame) {
             kitty::delete_image(out, IMAGE_ID)?;
-            kitty::upload_rgba(out, IMAGE_ID, image.width, image.height, &image.rgba)?;
-            image.uploaded = true;
+            kitty::upload_rgba(
+                out,
+                IMAGE_ID,
+                image.width,
+                image.height,
+                &image.frames[image.frame].rgba,
+            )?;
+            image.uploaded_frame = Some(image.frame);
+            image.placement = None;
         }
         kitty::place(
             out,
@@ -2625,6 +2683,51 @@ impl App {
                     _ => {}
                 }
             }
+            Overlay::License(state) => {
+                let visible = usize::from(self.height.saturating_mul(3) / 4).saturating_sub(2);
+                let max = crate::ui::license::TEXT
+                    .lines()
+                    .count()
+                    .saturating_sub(visible);
+                match key.code {
+                    KeyCode::Esc => close = true,
+                    KeyCode::Char('f') | KeyCode::Enter => {
+                        state.full = !state.full;
+                        state.scroll = 0;
+                    }
+                    KeyCode::Up | KeyCode::Char('k') if state.full => {
+                        state.scroll = state.scroll.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') if state.full => {
+                        state.scroll = (state.scroll + 1).min(max);
+                    }
+                    KeyCode::PageUp if state.full => {
+                        state.scroll = state.scroll.saturating_sub(12);
+                    }
+                    KeyCode::PageDown if state.full => {
+                        state.scroll = (state.scroll + 12).min(max);
+                    }
+                    _ => {}
+                }
+            }
+            Overlay::Settings(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Left | KeyCode::BackTab => {
+                    state.tab = (state.tab + 4) % 5;
+                    state.scroll = 0;
+                }
+                KeyCode::Right | KeyCode::Tab => {
+                    state.tab = (state.tab + 1) % 5;
+                    state.scroll = 0;
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    state.scroll = state.scroll.saturating_sub(1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    state.scroll = state.scroll.saturating_add(1);
+                }
+                _ => {}
+            },
         }
 
         if close {
@@ -2682,7 +2785,7 @@ impl App {
     }
 
     fn help_max_scroll(&self) -> usize {
-        let lines = crate::ui::help::content(&self.keymap).len();
+        let lines = crate::ui::help::content(&self.keymap, 82).len();
         let area = ratatui::layout::Rect::new(0, 0, self.width, self.height);
         let card = card::centred(area, 84, area.height.saturating_mul(3) / 4);
         lines.saturating_sub(usize::from(card.height.saturating_sub(2)))
@@ -3640,6 +3743,61 @@ fn issue_to_problem(issue: &crate::project::Issue) -> Problem {
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"];
 
+fn decode_image(bytes: &[u8]) -> Result<(Vec<ImageFrame>, u32, u32), String> {
+    const MAX_PIXELS: u64 = 40_000_000;
+    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
+    if format == image::ImageFormat::Gif {
+        use image::codecs::gif::GifDecoder;
+        use image::AnimationDecoder as _;
+
+        let decoder =
+            GifDecoder::new(std::io::Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        let collected = decoder
+            .into_frames()
+            .collect_frames()
+            .map_err(|error| error.to_string())?;
+        let mut frames = Vec::new();
+        let mut dimensions = (0, 0);
+        for frame in collected.into_iter().take(240) {
+            let (numerator, denominator) = frame.delay().numer_denom_ms();
+            let milliseconds = numerator.checked_div(denominator).unwrap_or(100);
+            let buffer = frame.into_buffer();
+            if dimensions == (0, 0) {
+                dimensions = buffer.dimensions();
+            }
+            frames.push(ImageFrame {
+                rgba: Arc::new(buffer.into_raw()),
+                delay: Duration::from_millis(u64::from(milliseconds.max(20))),
+            });
+        }
+        if frames.is_empty() {
+            return Err("the GIF has no frames".to_string());
+        }
+        let total = u64::from(dimensions.0) * u64::from(dimensions.1) * 4 * frames.len() as u64;
+        if total > 256 * 1024 * 1024 {
+            frames.truncate(1);
+        }
+        return Ok((frames, dimensions.0, dimensions.1));
+    }
+
+    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let decoded = if u64::from(decoded.width()) * u64::from(decoded.height()) > MAX_PIXELS {
+        decoded.resize(4096, 4096, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let rgba = decoded.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok((
+        vec![ImageFrame {
+            rgba: Arc::new(rgba.into_raw()),
+            delay: Duration::ZERO,
+        }],
+        width,
+        height,
+    ))
+}
+
 fn is_image(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -3662,8 +3820,7 @@ fn image_geometry(image: &ImageView, rect: ratatui::layout::Rect) -> Option<Imag
     let max_columns = f32::from(rect.width);
     let max_rows = f32::from(rect.height);
     let scale = ((max_columns * cell_width) / image.width as f32)
-        .min((max_rows * cell_height) / image.height as f32)
-        .min(1.0);
+        .min((max_rows * cell_height) / image.height as f32);
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
@@ -4265,6 +4422,58 @@ mod tests {
         let mut app = app();
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
         assert_eq!(app.buffer.text(), "A");
+    }
+
+    #[test]
+    fn the_palette_offers_the_license() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.open_palette();
+        let Some(Overlay::Palette(state)) = &app.overlay else {
+            panic!("the palette should be open");
+        };
+        assert!(state
+            .entries
+            .iter()
+            .any(|spec| spec.id == commands::LICENSE));
+    }
+
+    #[test]
+    fn esc_in_the_editor_opens_the_settings() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.focus = Focus::Editor;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.overlay, Some(Overlay::Settings(_))));
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert!(matches!(
+            app.overlay,
+            Some(Overlay::Settings(SettingsState { tab: 1, .. }))
+        ));
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn a_small_image_scales_up_to_fit_the_pane() {
+        let image = ImageView {
+            path: PathBuf::from("small.png"),
+            name: "small.png".to_string(),
+            width: 10,
+            height: 10,
+            frames: vec![ImageFrame {
+                rgba: Arc::new(vec![0; 400]),
+                delay: Duration::ZERO,
+            }],
+            frame: 0,
+            next_frame: None,
+            uploaded_frame: None,
+            placement: None,
+        };
+        let rect = ratatui::layout::Rect::new(0, 0, 40, 20);
+        let placement = image_geometry(&image, rect).expect("placement");
+        assert!(placement.cells.0 > 10);
+        assert!(placement.cells.1 > 10);
     }
 
     #[test]

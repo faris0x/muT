@@ -26,8 +26,14 @@ const GROUPS: [(Category, &str); 7] = [
 
 const KEY_WIDTH: usize = 20;
 
-pub fn content(keymap: &Keymap) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
+struct Row {
+    heading: Option<&'static str>,
+    keys: String,
+    title: String,
+}
+
+pub fn content(keymap: &Keymap, width: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<Row> = Vec::new();
 
     for (category, label) in GROUPS {
         let specs: Vec<_> = REGISTRY
@@ -38,14 +44,11 @@ pub fn content(keymap: &Keymap) -> Vec<Line<'static>> {
             continue;
         }
 
-        if !lines.is_empty() {
-            lines.push(Line::from(""));
-        }
-        lines.push(Line::from(Span::styled(
-            format!("  {label}"),
-            Style::default().add_modifier(Modifier::BOLD),
-        )));
-
+        rows.push(Row {
+            heading: Some(label),
+            keys: String::new(),
+            title: String::new(),
+        });
         for spec in specs {
             let keys = keymap
                 .keys_for(spec.id)
@@ -53,21 +56,67 @@ pub fn content(keymap: &Keymap) -> Vec<Line<'static>> {
                 .map(|chord| format_chord(*chord))
                 .collect::<Vec<_>>()
                 .join(", ");
-            lines.push(Line::from(vec![
-                Span::raw(format!("  {keys:<KEY_WIDTH$}")),
-                Span::raw(spec.title),
-            ]));
+            rows.push(Row {
+                heading: None,
+                keys,
+                title: spec.title.to_string(),
+            });
         }
+    }
+
+    let key_width = rows
+        .iter()
+        .filter(|row| row.heading.is_none())
+        .map(|row| row.keys.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(KEY_WIDTH.max(24));
+    let title_width = rows
+        .iter()
+        .filter(|row| row.heading.is_none())
+        .map(|row| row.title.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(width.saturating_sub(key_width + 2));
+    let block = (key_width + 2 + title_width).min(width);
+    let left = width.saturating_sub(block) / 2;
+
+    let mut lines = Vec::new();
+    let mut last_heading = None;
+    for row in rows {
+        if let Some(heading) = row.heading {
+            if last_heading.is_some() {
+                lines.push(Line::from(""));
+            }
+            last_heading = Some(heading);
+            let pad = width.saturating_sub(heading.chars().count()) / 2;
+            lines.push(Line::from(Span::styled(
+                format!("{}{}", " ".repeat(pad), heading),
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            continue;
+        }
+        let key_pad = key_width.saturating_sub(row.keys.chars().count());
+        let title: String = row.title.chars().take(title_width).collect();
+        lines.push(Line::from(format!(
+            "{}{}{}  {title}",
+            " ".repeat(left),
+            " ".repeat(key_pad),
+            row.keys
+        )));
     }
 
     if !keymap.conflicts().is_empty() {
         lines.push(Line::from(""));
+        let heading = "Conflicts";
+        let pad = width.saturating_sub(heading.len()) / 2;
         lines.push(Line::from(Span::styled(
-            "  Conflicts",
+            format!("{}{heading}", " ".repeat(pad)),
             Style::default().add_modifier(Modifier::BOLD),
         )));
         for conflict in keymap.conflicts() {
-            lines.push(Line::from(format!("  {conflict}")));
+            let pad = width.saturating_sub(conflict.chars().count()) / 2;
+            lines.push(Line::from(format!("{}{conflict}", " ".repeat(pad))));
         }
     }
 
@@ -88,7 +137,7 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
     let [content_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
 
-    let lines = content(&app.keymap);
+    let lines = content(&app.keymap, usize::from(content_area.width));
     let visible = usize::from(content_area.height);
     let scroll = state.scroll.min(lines.len().saturating_sub(visible));
     let shown: Vec<Line> = lines
@@ -107,6 +156,7 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
             " Esc close   j/k scroll",
             Style::default().fg(theme.dim).bg(theme.bg),
         )))
+        .alignment(ratatui::layout::Alignment::Center)
         .style(Style::default().bg(theme.bg)),
         footer_area,
     );
