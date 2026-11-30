@@ -8,8 +8,8 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 6 of the rewrite: the workspace, the rebuild loop, the live page preview and
-SyncTeX. PhiTeX
+Phase 7 of the rewrite: the workspace, the rebuild loop, the live page preview,
+SyncTeX and the project layer. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
@@ -18,6 +18,20 @@ graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
 so a page turn takes about five milliseconds once the neighbouring pages are
 warm. A click in the preview jumps to the source line with SyncTeX. The frame
 title is ordinary terminal text.
+
+A project is a directory with a `mutproject.toml`, and it is checked against a
+fixed layout. See `docs/project-spec.md`.
+
+```bash
+mut init            # scaffold a project and make the first commit
+mut check           # strict layout and reference check; needs Git
+mut build           # write build/main.pdf
+mut                 # open the editor
+```
+
+`mut check` requires Git and a repository rooted at the project. Editing,
+building and preview never do. Without a repository, the editor shows a setup
+card once per session and keeps working either way.
 
 ## Keys
 
@@ -64,6 +78,35 @@ characters in `testdata/arabic`.
 
 Build output and logs are ignored by git. The TUI log is at
 `$XDG_CACHE_HOME/mut/mut.log`.
+
+## Projects
+
+`mutproject.toml` declares the entrypoints:
+
+```toml
+schema = 1
+
+[project]
+entrypoints = ["main.tex"]
+default = "main.tex"
+
+[build]
+shell_escape = false
+```
+
+The root holds `.gitignore`, `.editorconfig`, `README.md`, `mutproject.toml`,
+the declared entrypoints, and the content directories `sections/`, `figures/`,
+`data/`, `bib/`, `sty/`, `scripts/` alongside generated `build/`. Section
+files carry an order prefix, `01-introduction.tex`. Paths are root-relative:
+`\input{sections/01-introduction}`, `\includegraphics{figures/plot}`,
+`\bibliography{bib/refs}`. No `./`, no `../`, no `\graphicspath`.
+
+Figures written in TeX are written inline in a section file. PhiTeX rebuilds
+the paper in milliseconds, so there is no separate figure build.
+
+`mut check` prints `path:line: severity: rule: message` for every violation and exits 1
+on an error. The editor shows the same issues in Problems, and Enter opens the
+file. `mut init --no-git` scaffolds without version control.
 
 ## Configuration
 
@@ -125,7 +168,8 @@ cargo test
 - No TeX installation. The first build of a document fetches its packages from
   Shelf and caches them; later builds work offline.
 
-`git` is optional and only used by the git integration.
+`git` is optional for editing, building and previewing. `mut check` and
+`mut init` use it when it is present.
 
 ## Logs
 

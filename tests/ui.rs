@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use std::path::{Path, PathBuf};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use r#mut::app::{App, Focus, InspectorTab};
 use r#mut::config::Config;
@@ -127,6 +129,7 @@ fn inspector_lists_problems() {
         line: 4,
         severity: Severity::Error,
         message: "Undefined control sequence".to_string(),
+        path: None,
     }];
     app.inspector.open = true;
     app.inspector.tab = InspectorTab::Problems;
@@ -164,4 +167,81 @@ fn preview_tab_explains_it_has_nothing_yet() {
     app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
     let text = text(&render(&app, 120, 30));
     assert!(text.contains("No preview yet"));
+}
+
+fn copy_project(name: &str) -> PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/project");
+    let root = std::env::temp_dir().join(format!(
+        "mut-ui-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    copy(&source, &root);
+    std::fs::write(root.join("sections/03-orphan.tex"), "Nobody includes me.\n").unwrap();
+    root
+}
+
+#[test]
+fn project_issues_reach_problems_with_their_file() {
+    let root = copy_project("issues");
+    let app = App::with_config(Some(root.join("main.tex")), 120, 24, Config::default());
+    let issue = app
+        .problems
+        .iter()
+        .find(|problem| problem.message.starts_with("include.orphan"))
+        .expect("orphan issue");
+    assert!(issue
+        .path
+        .as_ref()
+        .is_some_and(|path| path.ends_with("03-orphan.tex")));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enter_opens_the_file_a_project_issue_names() {
+    let root = copy_project("jump");
+    let mut app = App::with_config(Some(root.join("main.tex")), 120, 24, Config::default());
+    app.setup = None;
+    let index = app
+        .problems
+        .iter()
+        .position(|problem| problem.message.starts_with("include.orphan"))
+        .expect("orphan issue");
+    app.inspector.open = true;
+    app.inspector.tab = InspectorTab::Problems;
+    app.inspector.selected = index;
+    app.focus = Focus::Inspector;
+    app.handle_key(key(KeyCode::Enter));
+    assert!(app
+        .buffer
+        .path()
+        .is_some_and(|path| path.ends_with("03-orphan.tex")));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_setup_card_is_shown_once_and_can_be_dismissed() {
+    let root = copy_project("setup");
+    let mut app = App::with_config(Some(root.join("main.tex")), 120, 24, Config::default());
+    assert!(app.setup.is_some());
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.setup.is_none());
+    app.handle_key(ctrl('s'));
+    assert!(app.setup.is_none());
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -56,6 +56,15 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         spans.push(Span::styled(" ", base));
     }
 
+    if let Some(project) = &app.project {
+        if app.buffer.path() != Some(project.default_entrypoint().as_path()) {
+            spans.push(Span::styled(
+                format!(" {} ", project.manifest.default),
+                base.fg(theme.dim),
+            ));
+        }
+    }
+
     if let Some(message) = app.message() {
         spans.push(Span::styled(format!(" {message} "), base.fg(theme.dim)));
     }

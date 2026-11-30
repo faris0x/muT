@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::path::PathBuf;
-
 use color_eyre::Result;
-use r#mut::{app::App, cli, logging, term};
+use r#mut::{app::App, cli, logging, run, term};
 
 fn main() -> Result<()> {
     color_eyre::install()?;
@@ -12,21 +10,49 @@ fn main() -> Result<()> {
     install_panic_hook();
     term::signals::install()?;
 
-    let args = cli::parse();
-    if args.help {
-        cli::print_help();
-        return Ok(());
-    }
-    if args.version {
-        println!("μT {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if args.selftest_panic {
-        return selftest_panic();
-    }
+    let command = match cli::parse_env() {
+        Ok(command) => command,
+        Err(error) => {
+            eprintln!("mut: {error}");
+            eprintln!("Try `mut --help`.");
+            std::process::exit(2);
+        }
+    };
 
-    let target: Option<PathBuf> = args.target;
-    App::new(target).run()
+    match command {
+        cli::Command::Help => {
+            cli::print_help();
+            Ok(())
+        }
+        cli::Command::Version => {
+            println!("μT {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        cli::Command::SelftestPanic => selftest_panic(),
+        cli::Command::Open { target } => App::new(target).run(),
+        cli::Command::Check { path } => {
+            std::process::exit(run::check(path));
+        }
+        cli::Command::Build { entrypoint } => match run::build(entrypoint) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("mut build: {error}");
+                std::process::exit(1);
+            }
+        },
+        cli::Command::Init {
+            path,
+            no_git,
+            name,
+            email,
+        } => match run::init(path, no_git, name.as_deref(), email.as_deref()) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("mut init: {error}");
+                std::process::exit(1);
+            }
+        },
+    }
 }
 
 /// Enter the terminal, draw one frame, then panic on purpose. The check script

@@ -8,6 +8,7 @@ pub mod editor;
 pub mod help;
 pub mod inspector;
 pub mod palette;
+pub mod setup;
 pub mod status;
 pub mod syntax;
 pub mod theme;
@@ -65,6 +66,11 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::Palette(state) => palette::render(app, frame, area, state),
             Overlay::Help(state) => help::render(app, frame, area, state),
         }
+    }
+
+    if let Some(setup) = app.setup.as_ref() {
+        card::dim(frame, area);
+        setup::render(frame, area, setup, &theme);
     }
 }
 

@@ -1,7 +1,7 @@
 .\" Man page for mut
 .\" Auto-generated. Send corrections to the maintainer.
 
-.TH MUT 1 "2026-11-29" "2.0.0-alpha.8" "User Commands"
+.TH MUT 1 "2026-11-30" "2.0.0-alpha.9" "User Commands"
 
 .SH NAME
 mut \- a terminal LaTeX studio (μT)
@@ -9,6 +9,15 @@ mut \- a terminal LaTeX studio (μT)
 .SH SYNOPSIS
 .B mut
 [\fIfile\fR]
+.br
+.B mut check
+[\fIpath\fR]
+.br
+.B mut build
+[\fIentrypoint\fR]
+.br
+.B mut init
+[\fIpath\fR] [\fB--no-git\fR] [\fB--name\fR \fIname\fR] [\fB--email\fR \fIemail\fR]
 
 .SH DESCRIPTION
 .B μT
@@ -23,7 +32,31 @@ builds work offline.
 .SH OPTIONS
 .TP
 .BI file
-A LaTeX file to open on startup.
+A LaTeX file or project directory to open on startup.
+
+.SH COMMANDS
+.TP
+.BI check " [path]"
+Validate the project layout and every reference. Requires
+\fImutproject.toml\fR, Git and a repository rooted at the project. Prints
+\fIpath:line: severity: rule: message\fR and exits 1 on an error.
+.TP
+.BI build " [entrypoint]"
+Build the default or a named entrypoint and write
+\fIbuild/<stem>.pdf\fR. Git and the check are not required.
+.TP
+.BI init " [path]"
+Scaffold the project files, run \fBgit init -b main\fR and commit
+\fIInitial project\fR. Never overwrites. Use \fB--no-git\fR to skip version
+control, and \fB--name\fR and \fB--email\fR for the first commit identity.
+
+.SH PROJECT
+A project is a directory containing \fImutproject.toml\fR, which declares the
+entrypoints and the default. The root also holds \fIREADME.md\fR,
+\fI.gitignore\fR, \fI.editorconfig\fR and the content directories
+\fIsections/\fR, \fIfigures/\fR, \fIdata/\fR, \fIbib/\fR, \fIsty/\fR and
+\fIscripts/\fR. Build output goes to \fIbuild/\fR. See
+\fIdocs/project-spec.md\fR for the full rules.
 
 .SH KEYBINDINGS
 .TP

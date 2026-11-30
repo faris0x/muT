@@ -189,10 +189,21 @@ fn to_build_report(
         if !diagnostic.file.is_empty() && diagnostic.file != path.to_string_lossy() {
             message = format!("{}: {message}", diagnostic.file);
         }
+        let problem_path = if diagnostic.file.is_empty() {
+            None
+        } else {
+            let file = PathBuf::from(&diagnostic.file);
+            Some(if file.is_absolute() {
+                file
+            } else {
+                path.parent().unwrap_or_else(|| Path::new(".")).join(file)
+            })
+        };
         problems.push(Problem {
             line: diagnostic.line.saturating_sub(1),
             severity,
             message,
+            path: problem_path,
         });
     }
     for error in &report.out.errors {
@@ -200,6 +211,7 @@ fn to_build_report(
             line: 0,
             severity: Severity::Error,
             message: error.clone(),
+            path: None,
         });
     }
     for warning in &report.warnings {
@@ -207,6 +219,7 @@ fn to_build_report(
             line: 0,
             severity: Severity::Warning,
             message: warning.clone(),
+            path: None,
         });
     }
 

@@ -22,10 +22,12 @@ pub enum Severity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
-    /// Zero based line in the main file.
+    /// Zero based line in the file.
     pub line: usize,
     pub severity: Severity,
     pub message: String,
+    /// The file the problem belongs to. `None` means the build root.
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +50,7 @@ impl BuildReport {
                 line: 0,
                 severity: Severity::Error,
                 message: message.into(),
+                path: None,
             }],
             log: Vec::new(),
             elapsed: Duration::ZERO,
@@ -109,11 +112,13 @@ mod tests {
                     line: 0,
                     severity: Severity::Error,
                     message: "e".into(),
+                    path: None,
                 },
                 Problem {
                     line: 1,
                     severity: Severity::Warning,
                     message: "w".into(),
+                    path: None,
                 },
             ],
             log: Vec::new(),

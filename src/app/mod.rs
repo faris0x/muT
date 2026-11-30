@@ -233,6 +233,24 @@ struct OpenDocument {
     stamp: Option<SystemTime>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupStep {
+    Offer,
+    Name,
+    Email,
+    Busy,
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupCard {
+    pub step: SetupStep,
+    pub name: String,
+    pub email: String,
+    pub git: crate::git::GitState,
+    pub root: PathBuf,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct App {
     pub running: bool,
@@ -252,6 +270,13 @@ pub struct App {
     pub focus: Focus,
     pub build: BuildState,
     pub problems: Vec<Problem>,
+    pub project: Option<crate::project::Project>,
+    pub setup: Option<SetupCard>,
+    project_problems: Vec<Problem>,
+    build_problems: Vec<Problem>,
+    project_due: Option<Instant>,
+    setup_shown: bool,
+    setup_rx: Option<Receiver<Result<(), String>>>,
     pub build_log: Vec<String>,
     pub preview: Preview,
     pub synctex: Option<crate::tex::synctex::SyncTex>,
@@ -315,7 +340,14 @@ impl App {
 
         if let Some(path) = target {
             let file = if path.is_dir() {
-                Workspace::discover(&path).root_file().map(PathBuf::from)
+                project_root_for(&path)
+                    .and_then(|root| {
+                        crate::project::load_manifest(&root)
+                            .ok()
+                            .map(|manifest| root.join(manifest.default))
+                    })
+                    .filter(|entry| entry.is_file())
+                    .or_else(|| Workspace::discover(&path).root_file().map(PathBuf::from))
             } else {
                 Some(path)
             };
@@ -367,6 +399,13 @@ impl App {
             focus: Focus::Editor,
             build: BuildState::Idle,
             problems: Vec::new(),
+            project: None,
+            setup: None,
+            project_problems: Vec::new(),
+            build_problems: Vec::new(),
+            project_due: None,
+            setup_shown: false,
+            setup_rx: None,
             build_log: Vec::new(),
             preview: Preview::default(),
             synctex: None,
@@ -457,7 +496,17 @@ impl App {
         self.cursor = cursor;
         let active_path = self.buffer.path().map(PathBuf::from);
         let mut workspace = match &active_path {
-            Some(path) => Workspace::discover(path),
+            Some(path) => project_root_for(path)
+                .and_then(|root| {
+                    crate::project::load_manifest(&root)
+                        .ok()
+                        .map(|manifest| root.join(manifest.default))
+                })
+                .filter(|entry| entry.is_file())
+                .map_or_else(
+                    || Workspace::discover(path),
+                    |entry| Workspace::from_root_file(&entry),
+                ),
             None => Workspace::default(),
         };
         if let Some(saved) = &saved {
@@ -480,6 +529,7 @@ impl App {
         self.rebuild_wrap();
         self.ensure_visible();
         self.rebuild_outline();
+        self.refresh_project();
     }
 
     fn stash_active(&mut self) -> OpenDocument {
@@ -666,6 +716,8 @@ impl App {
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
+            self.poll_setup();
+            self.tick_project();
             self.tick_build();
             self.poll_preview();
             if self.last_disk_check.elapsed() > Duration::from_millis(600) {
@@ -719,6 +771,13 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.setup.is_some() {
+            self.handle_setup_key(key);
+            self.prepare();
+            self.dirty = true;
+            return;
+        }
+
         if self.overlay.is_some() {
             if self
                 .keymap
@@ -888,7 +947,8 @@ impl App {
             InspectorTab::Preview => self.request_preview(),
             InspectorTab::Files => self.workspace.refresh(),
             InspectorTab::Outline => self.rebuild_outline(),
-            InspectorTab::Problems | InspectorTab::Log => {}
+            InspectorTab::Problems => self.refresh_project(),
+            InspectorTab::Log => {}
         }
         self.rebuild_wrap();
         self.ensure_visible();
@@ -958,9 +1018,15 @@ impl App {
     fn inspector_enter(&mut self) {
         match self.inspector.tab {
             InspectorTab::Problems => {
-                let Some(problem) = self.problems.get(self.inspector.selected) else {
+                let Some(problem) = self.problems.get(self.inspector.selected).cloned() else {
                     return;
                 };
+                if let Some(path) = problem.path.clone() {
+                    self.open_document(&path, Some(problem.line));
+                    self.focus = Focus::Editor;
+                    self.ensure_visible();
+                    return;
+                }
                 let line = problem.line.min(self.buffer.line_count().saturating_sub(1));
                 self.cursor = Cursor { line, col: 0 };
                 self.focus = Focus::Editor;
@@ -1056,11 +1122,19 @@ impl App {
             return;
         }
         let active = self.buffer.path().map(std::path::Path::to_path_buf);
-        let root = self
-            .workspace
-            .root_file()
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| active.clone());
+        let root = if let Some(project) = &self.project {
+            let entry = active
+                .as_ref()
+                .filter(|path| project.has_entrypoint(path))
+                .cloned()
+                .unwrap_or_else(|| project.default_entrypoint());
+            Some(entry)
+        } else {
+            self.workspace
+                .root_file()
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| active.clone())
+        };
         let Some(path) = root else {
             if manual {
                 self.set_message("Save the document before building");
@@ -1150,11 +1224,13 @@ impl App {
                 if self.build_tx.is_some() {
                     self.build_tx = None;
                     if matches!(self.build, BuildState::Building { .. }) {
-                        self.problems = vec![Problem {
+                        self.build_problems = vec![Problem {
                             line: 0,
                             severity: Severity::Error,
                             message: "the build worker stopped".to_string(),
+                            path: None,
                         }];
+                        self.sync_problems();
                         self.build = BuildState::Failed {
                             elapsed: Duration::ZERO,
                             errors: 1,
@@ -1182,9 +1258,13 @@ impl App {
             }
         }
         self.build_log = report.log;
-        self.problems = report.problems;
+        self.build_problems = report.problems;
+        self.sync_problems();
 
         if report.success {
+            if let Some(pdf) = report.pdf.as_deref() {
+                self.copy_build_output(pdf);
+            }
             tracing::debug!(
                 present = synctex.is_some(),
                 empty = synctex
@@ -1222,6 +1302,21 @@ impl App {
         self.build_manual = false;
     }
 
+    /// Mirror a successful build into the project's `build/`, so the project
+    /// is self-contained. The preview keeps using the cache copy.
+    fn copy_build_output(&self, pdf: &std::path::Path) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let Some(name) = pdf.file_name() else {
+            return;
+        };
+        let directory = project.root.join("build");
+        if std::fs::create_dir_all(&directory).is_ok() {
+            let _ = std::fs::copy(pdf, directory.join(name));
+        }
+    }
+
     fn open_problems(&mut self) {
         if self.width >= 74 && !self.inspector.open {
             self.inspector.open = true;
@@ -1230,6 +1325,211 @@ impl App {
         }
         self.inspector.tab = InspectorTab::Problems;
         self.inspector.selected = 0;
+        self.refresh_project();
+    }
+
+    /// Merge build diagnostics and project issues into the Problems tab.
+    fn sync_problems(&mut self) {
+        let mut problems =
+            Vec::with_capacity(self.build_problems.len() + self.project_problems.len());
+        problems.extend(self.build_problems.iter().cloned());
+        problems.extend(self.project_problems.iter().cloned());
+        self.problems = problems;
+        if self.inspector.selected >= self.problems.len() {
+            self.inspector.selected = self.problems.len().saturating_sub(1);
+        }
+    }
+
+    /// Re-read the manifest and rerun the project check. Called on open, save,
+    /// setup and when the Problems tab is shown, never per keystroke.
+    fn refresh_project(&mut self) {
+        let target = self
+            .buffer
+            .path()
+            .map(PathBuf::from)
+            .or_else(|| self.workspace.root_file().map(PathBuf::from));
+        let Some(target) = target else {
+            self.legacy_project_state(None);
+            return;
+        };
+        let Some(root) = project_root_for(&target) else {
+            self.legacy_project_state(Some(&target));
+            return;
+        };
+        let report = crate::project::check(&root);
+        self.project = crate::project::Project::find(&root).ok();
+        self.project_problems = report.issues.iter().map(issue_to_problem).collect();
+        self.sync_problems();
+        self.maybe_offer_setup();
+    }
+
+    fn legacy_project_state(&mut self, target: Option<&std::path::Path>) {
+        self.project = None;
+        self.project_problems.clear();
+        if let Some(path) = target {
+            self.project_problems.push(Problem {
+                line: 0,
+                severity: Severity::Warning,
+                message: "no mutproject.toml here; project checks are off, run `mut init`"
+                    .to_string(),
+                path: Some(path.to_path_buf()),
+            });
+        }
+        self.sync_problems();
+    }
+
+    /// Show the setup card once per session, and only when Git is not ready.
+    fn maybe_offer_setup(&mut self) {
+        if self.setup_shown {
+            return;
+        }
+        let Some(project) = &self.project else {
+            return;
+        };
+        if project.git.is_ready() {
+            return;
+        }
+        self.setup_shown = true;
+        self.setup = Some(SetupCard {
+            step: SetupStep::Offer,
+            name: String::new(),
+            email: String::new(),
+            git: project.git.clone(),
+            root: project.root.clone(),
+        });
+    }
+
+    fn dismiss_setup(&mut self) {
+        self.setup = None;
+        self.setup_rx = None;
+        self.set_message("Continuing without Git; `mut check` will fail until a repository exists");
+    }
+
+    fn start_setup(&mut self, name: Option<String>, email: Option<String>) {
+        let Some(card) = self.setup.as_mut() else {
+            return;
+        };
+        let root = card.root.clone();
+        card.step = SetupStep::Busy;
+        let (tx, rx) = mpsc::channel();
+        self.setup_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result =
+                crate::project::scaffold::init(&root, false, name.as_deref(), email.as_deref())
+                    .map(|_| ());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn tick_project(&mut self) {
+        if self.project_due.is_some_and(|due| Instant::now() >= due) {
+            self.project_due = None;
+            self.refresh_project();
+        }
+    }
+
+    fn poll_setup(&mut self) {
+        let Some(rx) = &self.setup_rx else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.setup_rx = None;
+                if let Some(card) = &mut self.setup {
+                    card.step = SetupStep::Error("the setup worker stopped".to_string());
+                }
+                self.dirty = true;
+                return;
+            }
+        };
+        self.setup_rx = None;
+        match result {
+            Ok(()) => {
+                self.setup = None;
+                self.refresh_project();
+                self.set_message("Repository created");
+            }
+            Err(error) => {
+                if let Some(card) = &mut self.setup {
+                    card.step = SetupStep::Error(error);
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn handle_setup_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('q' | 'c'))
+        {
+            self.running = false;
+            return;
+        }
+        let mut start: Option<(Option<String>, Option<String>)> = None;
+        let mut dismiss = false;
+        if let Some(card) = self.setup.as_mut() {
+            match card.step.clone() {
+                SetupStep::Offer => match key.code {
+                    KeyCode::Char('c') | KeyCode::Enter => {
+                        if matches!(card.git, crate::git::GitState::Missing) {
+                            dismiss = true;
+                        } else if crate::git::identity(&card.root).is_some() {
+                            start = Some((None, None));
+                        } else {
+                            card.step = SetupStep::Name;
+                        }
+                    }
+                    KeyCode::Esc | KeyCode::Char('q' | 'x') => dismiss = true,
+                    _ => {}
+                },
+                SetupStep::Name => match key.code {
+                    KeyCode::Enter => card.step = SetupStep::Email,
+                    KeyCode::Esc => dismiss = true,
+                    KeyCode::Backspace => {
+                        card.name.pop();
+                    }
+                    KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        card.name.push(character);
+                    }
+                    _ => {}
+                },
+                SetupStep::Email => match key.code {
+                    KeyCode::Enter => {
+                        let name = card.name.trim().to_string();
+                        let email = card.email.trim().to_string();
+                        if name.is_empty() || email.is_empty() {
+                            card.step = SetupStep::Error(
+                                "Git identity needs both a name and an email".to_string(),
+                            );
+                        } else {
+                            start = Some((Some(name), Some(email)));
+                        }
+                    }
+                    KeyCode::Esc => dismiss = true,
+                    KeyCode::Backspace => {
+                        card.email.pop();
+                    }
+                    KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        card.email.push(character);
+                    }
+                    _ => {}
+                },
+                SetupStep::Busy => {}
+                SetupStep::Error(_) => {
+                    if matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
+                        dismiss = true;
+                    }
+                }
+            }
+        }
+        if dismiss {
+            self.dismiss_setup();
+        }
+        if let Some((name, email)) = start {
+            self.start_setup(name, email);
+        }
     }
 
     /// Handle a key while the inspector has focus. True when the key was
@@ -2152,6 +2452,7 @@ impl App {
                 }
                 self.workspace.refresh();
                 self.rebuild_outline();
+                self.project_due = Some(Instant::now() + Duration::from_millis(250));
                 self.save_session();
                 if self
                     .workspace
@@ -2561,6 +2862,39 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 fn stamp(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// The nearest ancestor directory containing `mutproject.toml`. A file starts
+/// from its parent; a directory starts from itself.
+fn project_root_for(path: &std::path::Path) -> Option<PathBuf> {
+    let mut current = Some(if path.is_dir() { path } else { path.parent()? });
+    for _ in 0..12 {
+        let directory = current?;
+        if directory
+            .join(crate::project::manifest::FILE_NAME)
+            .is_file()
+        {
+            return Some(directory.to_path_buf());
+        }
+        current = directory.parent();
+    }
+    None
+}
+
+/// Project issues enter Problems as ordinary entries, carrying their file.
+/// Git availability is a warning in the editor: it never blocks the work.
+fn issue_to_problem(issue: &crate::project::Issue) -> Problem {
+    let severity = if matches!(issue.rule, "root.git" | "root.repo") {
+        Severity::Warning
+    } else {
+        issue.severity
+    };
+    Problem {
+        line: issue.line.unwrap_or(1).saturating_sub(1),
+        severity,
+        message: format!("{}: {}", issue.rule, issue.message),
+        path: issue.path.clone(),
+    }
 }
 
 fn clamp_cursor(buffer: &Buffer, cursor: &mut Cursor) {
@@ -3072,6 +3406,7 @@ mod tests {
                 line: 4,
                 severity: Severity::Error,
                 message: "Undefined control sequence".to_string(),
+                path: None,
             }],
             log: vec!["! Undefined control sequence.".to_string()],
             elapsed: Duration::from_millis(3),
@@ -3090,6 +3425,7 @@ mod tests {
             line: 2,
             severity: Severity::Error,
             message: "bad".to_string(),
+            path: None,
         }];
         app.inspector.open = true;
         app.inspector.tab = InspectorTab::Problems;

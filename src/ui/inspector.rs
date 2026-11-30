@@ -125,6 +125,12 @@ fn render_problems(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             Severity::Error => theme.err,
             Severity::Warning => theme.warn,
         };
+        let label = problem
+            .path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         let message = problem
             .message
             .lines()
@@ -133,6 +139,11 @@ fn render_problems(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             .chars()
             .take(width.saturating_sub(9))
             .collect::<String>();
+        let message = if label.is_empty() {
+            message
+        } else {
+            format!("{label}: {message}")
+        };
         lines.push(Line::from(vec![
             Span::styled(
                 format!(" {:>5} ", problem.line + 1),

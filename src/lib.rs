@@ -10,6 +10,8 @@ pub mod fs;
 pub mod git;
 pub mod logging;
 pub mod pdf;
+pub mod project;
+pub mod run;
 pub mod term;
 pub mod tex;
 pub mod ui;
