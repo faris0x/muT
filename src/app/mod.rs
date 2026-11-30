@@ -49,7 +49,6 @@ pub enum PromptAction {
     ReplaceQuery,
     ReplaceWhole,
     FileFilter,
-    CommitMessage,
 }
 
 pub struct PaletteState {
@@ -70,10 +69,17 @@ pub struct TextView {
     pub diff: bool,
 }
 
+pub struct CommitState {
+    pub repo: PathBuf,
+    pub message: String,
+    pub files: Vec<git::FileStatus>,
+}
+
 pub enum Overlay {
     Palette(PaletteState),
     Help(HelpState),
     Text(TextView),
+    Commit(CommitState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +191,10 @@ enum GitRequest {
         path: PathBuf,
         untracked: bool,
     },
-    Log(PathBuf),
+    Log {
+        root: PathBuf,
+        path: Option<PathBuf>,
+    },
     Blame {
         root: PathBuf,
         path: PathBuf,
@@ -828,12 +837,28 @@ impl App {
                 true
             }
             KeyCode::Char('c') => {
-                self.open_prompt(PromptAction::CommitMessage, "Commit: ");
+                let (repo, files) = self.git_status.as_ref().map_or_else(
+                    || (self.workspace.root().to_path_buf(), Vec::new()),
+                    |status| (status.repo.clone(), status.files.clone()),
+                );
+                self.overlay = Some(Overlay::Commit(CommitState {
+                    repo,
+                    message: String::new(),
+                    files,
+                }));
                 true
             }
             KeyCode::Char('l') => {
                 if let Some(tx) = &self.git_tx {
-                    let _ = tx.send(GitRequest::Log(self.git_root()));
+                    let path = self
+                        .git_status
+                        .as_ref()
+                        .and_then(|status| status.files.get(self.inspector.git_selected))
+                        .map(|file| file.path.clone());
+                    let _ = tx.send(GitRequest::Log {
+                        root: self.git_root(),
+                        path,
+                    });
                 }
                 true
             }
@@ -849,6 +874,7 @@ impl App {
                 true
             }
             KeyCode::Char('r') => {
+                self.set_message("Refreshing git...");
                 self.request_git_status();
                 self.request_gutter();
                 true
@@ -1931,6 +1957,7 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_overlay_key(&mut self, key: KeyEvent) {
         let bound = self.keymap.lookup(key).map(|spec| spec.id);
         if matches!(self.overlay, Some(Overlay::Palette(_))) && bound == Some(commands::PALETTE)
@@ -1948,6 +1975,7 @@ impl App {
         let mut close = false;
         let mut refresh = false;
         let mut run = None;
+        let mut commit = None;
 
         match &mut overlay {
             Overlay::Palette(state) => match key.code {
@@ -1996,6 +2024,30 @@ impl App {
                 KeyCode::PageDown => state.scroll = (state.scroll + 12).min(help_max),
                 _ => {}
             },
+            Overlay::Commit(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    if state.message.trim().is_empty() {
+                        self.set_message("Commit message is empty");
+                    } else {
+                        commit = Some(state.message.clone());
+                        close = true;
+                    }
+                }
+                KeyCode::Backspace => {
+                    state.message.pop();
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    state.message.clear();
+                }
+                KeyCode::Char(ch)
+                    if key.modifiers == KeyModifiers::NONE
+                        || key.modifiers == KeyModifiers::SHIFT =>
+                {
+                    state.message.push(ch);
+                }
+                _ => {}
+            },
             Overlay::Text(state) => {
                 let visible = usize::from(self.height.saturating_mul(3) / 4).saturating_sub(2);
                 let max = state.lines.len().saturating_sub(visible);
@@ -2026,6 +2078,15 @@ impl App {
         }
         if let Some(id) = run {
             self.dispatch(id);
+        }
+        if let Some(message) = commit {
+            if let Some(tx) = &self.git_tx {
+                let _ = tx.send(GitRequest::Commit {
+                    root: self.git_root(),
+                    message,
+                });
+                self.set_message("Committing...");
+            }
         }
     }
 
@@ -2134,19 +2195,6 @@ impl App {
             }
             PromptAction::FileFilter => {
                 self.workspace.set_filter(prompt.input);
-            }
-            PromptAction::CommitMessage => {
-                if prompt.input.trim().is_empty() {
-                    self.set_message("Commit message is empty");
-                    return;
-                }
-                if let Some(tx) = &self.git_tx {
-                    let _ = tx.send(GitRequest::Commit {
-                        root: self.git_root(),
-                        message: prompt.input,
-                    });
-                    self.set_message("Committing...");
-                }
             }
         }
     }
@@ -2884,10 +2932,17 @@ fn spawn_git_worker() -> (Sender<GitRequest>, Receiver<GitReply>) {
                             result.map(|text| text.lines().map(str::to_string).collect()),
                         )
                     }
-                    GitRequest::Log(root) => GitReply::Text(
-                        "Log".to_string(),
-                        git::Repo::discover(&root).and_then(|repo| repo.log(100)),
-                    ),
+                    GitRequest::Log { root, path } => {
+                        let title = path.as_ref().map_or_else(
+                            || "Log (repository)".to_string(),
+                            |path| format!("Log {}", path.display()),
+                        );
+                        GitReply::Text(
+                            title,
+                            git::Repo::discover(&root)
+                                .and_then(|repo| repo.log(path.as_deref(), 100)),
+                        )
+                    }
                     GitRequest::Blame { root, path } => GitReply::Text(
                         format!("Blame {}", path.display()),
                         git::Repo::discover(&root).and_then(|repo| repo.blame(&path)),
