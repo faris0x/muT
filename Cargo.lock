@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "mut"
-version = "2.0.0-alpha.15"
+version = "2.0.0-alpha.16"
 dependencies = [
  "base64 0.22.1",
  "color-eyre",

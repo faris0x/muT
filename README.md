@@ -66,7 +66,7 @@ card once per session and keeps working either way.
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation |
 | `Tab` | Four spaces |
-| `Esc` | Settings in the editor; close a card, prompt or selection |
+| `Esc` | Clear a selection; otherwise open Settings (editor) |
 | `f` in the license | Switch between the summary and the full terms |
 
 The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an

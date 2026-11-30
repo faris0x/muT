@@ -1264,7 +1264,11 @@ impl App {
         }
 
         if key.code == KeyCode::Esc && self.focus == Focus::Editor && self.image.is_none() {
-            self.overlay = Some(Overlay::Settings(SettingsState::default()));
+            if self.anchor.is_some() {
+                self.clear_selection();
+            } else {
+                self.overlay = Some(Overlay::Settings(SettingsState::default()));
+            }
             self.prepare();
             self.dirty = true;
             return;
@@ -4436,6 +4440,22 @@ mod tests {
             .entries
             .iter()
             .any(|spec| spec.id == commands::LICENSE));
+    }
+
+    #[test]
+    fn esc_in_the_editor_clears_a_selection_before_settings() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.focus = Focus::Editor;
+        app.buffer = Buffer::from_text("one\ntwo");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('a'));
+        assert!(app.selection_range().is_some());
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.overlay.is_none());
+        assert!(app.selection_range().is_none());
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.overlay, Some(Overlay::Settings(_))));
     }
 
     #[test]
