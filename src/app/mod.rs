@@ -100,7 +100,9 @@ impl Default for Inspector {
     }
 }
 
-const PREVIEW_ID: u32 = 100;
+/// Two image ids alternate so a new page can be placed above the old one
+/// before the old one is removed.
+const PREVIEW_IDS: [u32; 2] = [100, 102];
 const TITLE_ID: u32 = 101;
 const PREVIEW_DPI: u32 = 600;
 /// Pages kept warm on either side of the current one.
@@ -181,6 +183,7 @@ struct RasterResult {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PreviewUpload {
+    hash: u64,
     page: usize,
     scale: RasterScale,
     night: bool,
@@ -269,6 +272,8 @@ pub struct App {
     persist: bool,
     preview_placement: Option<PreviewPlacement>,
     preview_uploaded: Option<PreviewUpload>,
+    preview_active: usize,
+    preview_reset: bool,
     title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
     title_uploaded: Option<usize>,
     title_placement: Option<u16>,
@@ -299,6 +304,7 @@ impl App {
         Self::with_session(target, width, height, config, false, false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn with_session(
         target: Option<PathBuf>,
         width: u16,
@@ -391,6 +397,8 @@ impl App {
             persist,
             preview_placement: None,
             preview_uploaded: None,
+            preview_active: 0,
+            preview_reset: false,
             title_rx,
             title_uploaded: None,
             title_placement: None,
@@ -719,6 +727,8 @@ impl App {
         // placements are stale. Upload again on the next frame.
         self.preview_placement = None;
         self.preview_uploaded = None;
+        self.preview_active = 0;
+        self.preview_reset = true;
         self.title_placement = None;
         self.title_uploaded = None;
         self.rebuild_wrap();
@@ -1531,7 +1541,6 @@ impl App {
                         night: result.night,
                     }));
                     self.preview.error = None;
-                    self.preview_placement = None;
                     self.dirty = true;
                 }
                 Err(error) => {
@@ -1552,9 +1561,14 @@ impl App {
         if !kitty::available() {
             return Ok(());
         }
+        if self.preview_reset {
+            kitty::delete_image(out, PREVIEW_IDS[0])?;
+            kitty::delete_image(out, PREVIEW_IDS[1])?;
+            self.preview_reset = false;
+        }
         if !self.preview_visible() {
             if self.preview_placement.take().is_some() {
-                kitty::delete_placement(out, PREVIEW_ID)?;
+                kitty::delete_placement(out, PREVIEW_IDS[self.preview_active])?;
             }
             return Ok(());
         }
@@ -1569,20 +1583,46 @@ impl App {
         if self.preview_placement == Some(placement) {
             return Ok(());
         }
-        kitty::delete_placement(out, PREVIEW_ID)?;
-        if self.preview_uploaded != Some(placement.upload) {
-            kitty::delete_image(out, PREVIEW_ID)?;
-            kitty::upload(out, PREVIEW_ID, &image.png)?;
-            self.preview_uploaded = Some(placement.upload);
+
+        let active = PREVIEW_IDS[self.preview_active];
+        if self.preview_uploaded == Some(placement.upload) {
+            // The pixels are the same; only the crop or the cells moved.
+            kitty::place(out, active, placement.source, placement.cells, placement.at)?;
+            self.preview_placement = Some(placement);
+            return Ok(());
         }
+
+        // Draw the new page above the old one first. Flush it so the terminal
+        // has it before the old image is touched, then promote it to the
+        // ordinary layer and drop the old image.
+        let candidate = PREVIEW_IDS[1 - self.preview_active];
+        kitty::delete_image(out, candidate)?;
+        kitty::upload(out, candidate, &image.png)?;
+        kitty::place_at(
+            out,
+            candidate,
+            placement.source,
+            placement.cells,
+            placement.at,
+            2,
+        )?;
+        out.flush()?;
+
+        if self.preview_placement.take().is_some() {
+            kitty::delete_image(out, active)?;
+        }
+        self.preview_active = 1 - self.preview_active;
+        self.preview_uploaded = Some(placement.upload);
+        self.preview_placement = Some(placement);
+        let promoted = PREVIEW_IDS[self.preview_active];
         kitty::place(
             out,
-            PREVIEW_ID,
+            promoted,
             placement.source,
             placement.cells,
             placement.at,
         )?;
-        self.preview_placement = Some(placement);
+        out.flush()?;
         Ok(())
     }
 
@@ -1623,6 +1663,7 @@ impl App {
 
         PreviewPlacement {
             upload: PreviewUpload {
+                hash: self.preview.hash,
                 page: image.page,
                 scale: image.scale,
                 night: image.night,
