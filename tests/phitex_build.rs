@@ -129,7 +129,8 @@ fn shelf_reports_the_error_line() {
 #[ignore = "needs network on the first run"]
 fn builds_an_unsaved_included_buffer() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
-    let intro = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/sections/intro.tex");
+    let intro = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/paper/sections/01-introduction.tex");
     let text = std::fs::read_to_string(&path).expect("the fixture");
     let intro_text = std::fs::read_to_string(&intro).expect("the section");
     let cache = r#mut::config::paths::cache_dir().join("phitex-shelf-test");

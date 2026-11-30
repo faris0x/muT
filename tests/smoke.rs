@@ -30,7 +30,8 @@ fn render_to_text(app: &App, width: u16, height: u16) -> String {
 
 #[test]
 fn opens_the_paper_and_shows_its_text() {
-    let app = App::with_size(Some(paper_path()), 100, 30);
+    let mut app = App::with_size(Some(paper_path()), 100, 30);
+    app.setup = None;
     let text = render_to_text(&app, 100, 30);
     assert!(text.contains("Incremental Typesetting"));
     assert!(text.contains("paper.tex"));
@@ -47,6 +48,7 @@ fn renders_at_a_narrow_size() {
 #[test]
 fn scrolling_moves_the_view() {
     let mut app = App::with_size(Some(paper_path()), 80, 12);
+    app.setup = None;
     for _ in 0..20 {
         app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }

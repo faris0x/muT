@@ -41,11 +41,13 @@ pub struct Command {
 
 impl Command {
     pub fn takes_path(&self) -> bool {
-        !matches!(self.name.as_str(), "usepackage" | "documentclass")
-            || self
-                .argument
-                .as_deref()
-                .is_some_and(|argument| argument.contains('/'))
+        !matches!(
+            self.name.as_str(),
+            "usepackage" | "documentclass" | "bibliographystyle"
+        ) || self
+            .argument
+            .as_deref()
+            .is_some_and(|argument| argument.contains('/'))
     }
 }
 

@@ -460,8 +460,8 @@ mod tests {
 
     #[test]
     fn finds_the_root_from_an_included_section() {
-        let intro =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/sections/intro.tex");
+        let intro = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/paper/sections/01-introduction.tex");
         let workspace = Workspace::discover(&intro);
         assert_eq!(
             workspace.root_file().unwrap().canonicalize().unwrap(),
@@ -478,8 +478,8 @@ mod tests {
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert!(names.contains(&"paper.tex".to_string()));
-        assert!(names.contains(&"intro.tex".to_string()));
-        assert!(names.contains(&"method.tex".to_string()));
+        assert!(names.contains(&"01-introduction.tex".to_string()));
+        assert!(names.contains(&"02-method.tex".to_string()));
     }
 
     #[test]

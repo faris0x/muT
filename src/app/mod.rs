@@ -3454,6 +3454,7 @@ mod tests {
     fn typing_schedules_an_automatic_build() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
         let mut app = App::with_size(Some(path), 120, 30);
+        app.setup = None;
         app.handle_key(key(KeyCode::Char('x')));
         assert!(app.build_due.is_some());
     }
@@ -3512,6 +3513,7 @@ mod tests {
     fn inspector_tabs_switch_repeatedly() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
         let mut app = App::with_size(Some(path), 120, 30);
+        app.setup = None;
         let alt = |ch: char| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT);
 
         app.handle_key(alt('3'));
@@ -3537,6 +3539,7 @@ mod tests {
     fn overlays_hide_the_preview() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
         let mut app = App::with_size(Some(path), 120, 30);
+        app.setup = None;
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         assert!(app.preview_visible());
 
@@ -3555,6 +3558,7 @@ mod tests {
     fn invert_toggles_the_page() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
         let mut app = App::with_size(Some(path), 120, 30);
+        app.setup = None;
         app.inspector.open = true;
         app.inspector.tab = InspectorTab::Preview;
         app.focus = Focus::Inspector;
@@ -3641,7 +3645,7 @@ mod tests {
     fn switches_between_open_documents() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper");
         let paper = dir.join("paper.tex");
-        let intro = dir.join("sections/intro.tex");
+        let intro = dir.join("sections/01-introduction.tex");
         let mut app = App::with_size(Some(paper.clone()), 120, 30);
 
         app.open_document(&intro, Some(2));

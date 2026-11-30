@@ -1,0 +1,8 @@
+schema = 1
+
+[project]
+entrypoints = ["paper.tex", "broken.tex"]
+default = "paper.tex"
+
+[build]
+shell_escape = false
