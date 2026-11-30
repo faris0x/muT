@@ -11,12 +11,17 @@ use crate::app::{App, BuildState};
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
-    let right = format!(
+    let full = format!(
         "Ln {}:{}   {}%   Ctrl+Q ",
         app.cursor.line + 1,
         app.cursor.col + 1,
         app.position_percent()
     );
+    let right = if full.chars().count() + 2 > usize::from(area.width) / 2 {
+        format!("Ln {}:{} ", app.cursor.line + 1, app.cursor.col + 1)
+    } else {
+        full
+    };
     let right_width = u16::try_from(right.chars().count()).unwrap_or(u16::MAX);
 
     let [left_area, right_area] =
@@ -44,6 +49,18 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         || app.buffer.display_name().clone(),
         |image| image.name.clone(),
     );
+    let left_width = usize::from(area.width.saturating_sub(2));
+    let name = if name.chars().count() > left_width {
+        if left_width <= 1 {
+            String::new()
+        } else {
+            let mut short: String = name.chars().take(left_width - 1).collect();
+            short.push('…');
+            short
+        }
+    } else {
+        name
+    };
     let mut spans = vec![Span::styled(format!(" {name} "), base.fg(theme.fg))];
 
     if let Some(git) = &app.git_status {

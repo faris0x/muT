@@ -15,6 +15,107 @@ use crate::app::{App, Focus, InspectorTab};
 use crate::tex::Severity;
 use crate::ui::theme::Theme;
 
+/// The narrowest inspector that still shows every tab label.
+pub fn minimum_tab_width(app: &App) -> u16 {
+    let width = |compact: bool| {
+        let problems = match app.problems.len() {
+            0 => (if compact { " Prob " } else { " Problems " }).to_string(),
+            count => {
+                if compact {
+                    format!(" Prob {count} ")
+                } else {
+                    format!(" Problems {count} ")
+                }
+            }
+        };
+        let preview = if app.preview.pages == 0 {
+            (if compact { " Prev " } else { " Preview " }).to_string()
+        } else if compact {
+            format!(" Prev {}/{} ", app.preview.page + 1, app.preview.pages)
+        } else {
+            format!(" Preview {}/{} ", app.preview.page + 1, app.preview.pages)
+        };
+        let outline = if compact { " Outl " } else { " Outline " };
+        [
+            problems.as_str(),
+            " Log ",
+            preview.as_str(),
+            " Files ",
+            outline,
+            " Git ",
+        ]
+        .iter()
+        .map(|label| label.chars().count())
+        .sum::<usize>()
+            + 5
+            + 2
+    };
+    let compact = width(true);
+    let full = width(false);
+    let min = if full >= 56 { full } else { compact };
+    u16::try_from(min).unwrap_or(u16::MAX)
+}
+
+/// Key groups for the inspector footer. Each group is kept whole when the
+/// footer wraps.
+pub fn hint_groups(app: &App) -> Vec<&'static str> {
+    match app.inspector.tab {
+        InspectorTab::Problems | InspectorTab::Outline => {
+            vec!["j/k select", "Enter jump", "Esc editor"]
+        }
+        InspectorTab::Log => vec!["j/k scroll", "Esc editor"],
+        InspectorTab::Preview => vec![
+            "+/- zoom",
+            "n/p page",
+            "arrows pan",
+            "Shift+←/→ split",
+            "i invert",
+            "Esc",
+        ],
+        InspectorTab::Files => vec!["Enter open", "r root", "f filter", "Esc editor"],
+        InspectorTab::Git => vec![
+            "Enter diff",
+            "s stage",
+            "u unstage",
+            "c commit",
+            "l log",
+            "b blame",
+            "r refresh",
+            "Esc",
+        ],
+    }
+}
+
+/// Pack whole groups into lines no wider than `width`.
+pub fn wrapped_groups(groups: &[&str], width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for group in groups {
+        let length = group.chars().count();
+        if current.is_empty() {
+            current = (*group).to_string();
+        } else if current.chars().count() + 2 + length <= width {
+            current.push_str("  ");
+            current.push_str(group);
+        } else {
+            lines.push(current);
+            current = (*group).to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub fn footer_height(app: &App, width: u16) -> u16 {
+    let lines = wrapped_groups(&hint_groups(app), usize::from(width.max(1)));
+    u16::try_from(lines.len()).unwrap_or(1).max(1)
+}
+
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let focused = app.focus == Focus::Inspector;
     let border = if focused { theme.accent } else { theme.border };
@@ -70,8 +171,10 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    let footer_lines = wrapped_groups(&hint_groups(app), usize::from(inner.width.max(1)));
+    let footer_height = u16::try_from(footer_lines.len()).unwrap_or(1).max(1);
     let [content_area, footer_area] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+        Layout::vertical([Constraint::Min(1), Constraint::Length(footer_height)]).areas(inner);
 
     match app.inspector.tab {
         InspectorTab::Problems => render_problems(app, frame, content_area, theme),
@@ -82,21 +185,17 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         InspectorTab::Git => render_git(app, frame, content_area, theme),
     }
 
-    let hint = match app.inspector.tab {
-        InspectorTab::Problems | InspectorTab::Outline => {
-            " j/k select  Enter jump  Shift+←/→ split  Esc editor"
-        }
-        InspectorTab::Log => " j/k scroll  Shift+←/→ split  Esc editor",
-        InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  Shift+←/→ split  i invert",
-        InspectorTab::Files => " Enter open  r root  f filter  Shift+←/→ split  Esc",
-        InspectorTab::Git => " Enter diff  s stage  u unstage  c commit  l log  b blame  r refresh",
-    };
+    let lines: Vec<Line> = footer_lines
+        .into_iter()
+        .map(|line| {
+            Line::from(Span::styled(
+                line,
+                Style::default().fg(theme.dim).bg(theme.bg),
+            ))
+        })
+        .collect();
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            hint,
-            Style::default().fg(theme.dim).bg(theme.bg),
-        )))
-        .style(Style::default().bg(theme.bg)),
+        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
         footer_area,
     );
 }
@@ -447,4 +546,29 @@ fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         .style(Style::default().bg(theme.bg)),
         area,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hint_groups_wrap_without_splitting_a_group() {
+        let groups = [
+            "+/- zoom",
+            "n/p page",
+            "arrows pan",
+            "Shift+←/→ split",
+            "i invert",
+            "Esc",
+        ];
+        let lines = wrapped_groups(&groups, 24);
+        assert!(lines.len() > 1);
+        for line in &lines {
+            assert!(line.chars().count() <= 24, "{line}");
+            for part in line.split("  ") {
+                assert!(groups.contains(&part), "split group {part}");
+            }
+        }
+    }
 }

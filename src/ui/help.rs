@@ -26,14 +26,8 @@ const GROUPS: [(Category, &str); 7] = [
 
 const KEY_WIDTH: usize = 20;
 
-struct Row {
-    heading: Option<&'static str>,
-    keys: String,
-    title: String,
-}
-
-pub fn content(keymap: &Keymap, width: usize) -> Vec<Line<'static>> {
-    let mut rows: Vec<Row> = Vec::new();
+pub fn content(keymap: &Keymap) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
 
     for (category, label) in GROUPS {
         let specs: Vec<_> = REGISTRY
@@ -44,11 +38,14 @@ pub fn content(keymap: &Keymap, width: usize) -> Vec<Line<'static>> {
             continue;
         }
 
-        rows.push(Row {
-            heading: Some(label),
-            keys: String::new(),
-            title: String::new(),
-        });
+        if !lines.is_empty() {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::from(Span::styled(
+            format!("  {label}"),
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+
         for spec in specs {
             let keys = keymap
                 .keys_for(spec.id)
@@ -56,67 +53,21 @@ pub fn content(keymap: &Keymap, width: usize) -> Vec<Line<'static>> {
                 .map(|chord| format_chord(*chord))
                 .collect::<Vec<_>>()
                 .join(", ");
-            rows.push(Row {
-                heading: None,
-                keys,
-                title: spec.title.to_string(),
-            });
+            lines.push(Line::from(vec![
+                Span::raw(format!("  {keys:<KEY_WIDTH$}")),
+                Span::raw(spec.title),
+            ]));
         }
-    }
-
-    let key_width = rows
-        .iter()
-        .filter(|row| row.heading.is_none())
-        .map(|row| row.keys.chars().count())
-        .max()
-        .unwrap_or(0)
-        .min(KEY_WIDTH.max(24));
-    let title_width = rows
-        .iter()
-        .filter(|row| row.heading.is_none())
-        .map(|row| row.title.chars().count())
-        .max()
-        .unwrap_or(0)
-        .min(width.saturating_sub(key_width + 2));
-    let block = (key_width + 2 + title_width).min(width);
-    let left = width.saturating_sub(block) / 2;
-
-    let mut lines = Vec::new();
-    let mut last_heading = None;
-    for row in rows {
-        if let Some(heading) = row.heading {
-            if last_heading.is_some() {
-                lines.push(Line::from(""));
-            }
-            last_heading = Some(heading);
-            let pad = width.saturating_sub(heading.chars().count()) / 2;
-            lines.push(Line::from(Span::styled(
-                format!("{}{}", " ".repeat(pad), heading),
-                Style::default().add_modifier(Modifier::BOLD),
-            )));
-            continue;
-        }
-        let key_pad = key_width.saturating_sub(row.keys.chars().count());
-        let title: String = row.title.chars().take(title_width).collect();
-        lines.push(Line::from(format!(
-            "{}{}{}  {title}",
-            " ".repeat(left),
-            " ".repeat(key_pad),
-            row.keys
-        )));
     }
 
     if !keymap.conflicts().is_empty() {
         lines.push(Line::from(""));
-        let heading = "Conflicts";
-        let pad = width.saturating_sub(heading.len()) / 2;
         lines.push(Line::from(Span::styled(
-            format!("{}{heading}", " ".repeat(pad)),
+            "  Conflicts",
             Style::default().add_modifier(Modifier::BOLD),
         )));
         for conflict in keymap.conflicts() {
-            let pad = width.saturating_sub(conflict.chars().count()) / 2;
-            lines.push(Line::from(format!("{}{conflict}", " ".repeat(pad))));
+            lines.push(Line::from(format!("  {conflict}")));
         }
     }
 
@@ -132,12 +83,12 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
             .fg(theme.accent)
             .add_modifier(Modifier::BOLD),
     ));
-    let inner = card::frame_centred(frame, rect, title, &theme);
+    let inner = card::frame(frame, rect, title, &theme);
 
     let [content_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
 
-    let lines = content(&app.keymap, usize::from(content_area.width));
+    let lines = content(&app.keymap);
     let visible = usize::from(content_area.height);
     let scroll = state.scroll.min(lines.len().saturating_sub(visible));
     let shown: Vec<Line> = lines
@@ -156,44 +107,7 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
             " Esc close   j/k scroll",
             Style::default().fg(theme.dim).bg(theme.bg),
         )))
-        .alignment(ratatui::layout::Alignment::Center)
         .style(Style::default().bg(theme.bg)),
         footer_area,
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::*;
-
-    #[test]
-    fn the_table_is_centred() {
-        let keymap = Keymap::build(&BTreeMap::new());
-        let lines = content(&keymap, 82);
-        let mut min = usize::MAX;
-        let mut max = 0;
-        for line in &lines {
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            let trimmed = text.trim();
-            if !trimmed.contains("  ") {
-                continue;
-            }
-            let start = text.len() - text.trim_start().len();
-            let end = text.trim_end().len();
-            min = min.min(start);
-            max = max.max(end);
-        }
-        assert!(min != usize::MAX, "no table rows");
-        let centre = usize::midpoint(min, max);
-        assert!(
-            (i32::try_from(centre).unwrap() - 41).abs() <= 2,
-            "table centre {centre}"
-        );
-    }
 }

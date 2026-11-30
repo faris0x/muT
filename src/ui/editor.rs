@@ -7,7 +7,7 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::App;
@@ -16,16 +16,15 @@ use crate::ui::syntax::SynSpan;
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
-    if let Some(image) = &app.image {
+    if app.image.is_some() {
         let caption = Line::from(Span::styled(
-            format!(
-                " Viewing {}  ({}×{})  inspector focus ",
-                image.name, image.width, image.height
-            ),
+            image_caption(app).unwrap_or_default(),
             Style::default().fg(theme.dim).bg(theme.bg),
         ));
         frame.render_widget(
-            Paragraph::new(caption).style(Style::default().bg(theme.bg)),
+            Paragraph::new(caption)
+                .wrap(Wrap { trim: true })
+                .style(Style::default().bg(theme.bg)),
             area,
         );
         return;
@@ -216,4 +215,43 @@ fn selection_in_row(
     let from = local_start.max(span.start);
     let to = local_end.min(span.end);
     (from < to).then_some((from, to))
+}
+
+/// The caption above an image, or `None` for a text buffer.
+pub fn image_caption(app: &App) -> Option<String> {
+    app.image.as_ref().map(|image| {
+        format!(
+            " Viewing {}  ({}×{})  inspector focus ",
+            image.name, image.width, image.height
+        )
+    })
+}
+
+/// How many rows the wrapped caption needs at `width`.
+pub fn image_caption_rows(app: &App, width: u16) -> u16 {
+    image_caption(app).map_or(0, |text| wrapped_rows(usize::from(width), &text))
+}
+
+fn wrapped_rows(width: usize, text: &str) -> u16 {
+    if width == 0 {
+        return 1;
+    }
+    let mut rows = 1usize;
+    let mut column = 0usize;
+    for word in text.split_whitespace() {
+        let length = word.chars().count();
+        if column == 0 {
+            column = length;
+        } else if column + 1 + length <= width {
+            column += 1 + length;
+        } else {
+            rows += 1;
+            column = length;
+        }
+        while column > width {
+            rows += 1;
+            column -= width;
+        }
+    }
+    u16::try_from(rows).unwrap_or(u16::MAX)
 }

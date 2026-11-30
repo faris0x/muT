@@ -70,7 +70,7 @@ card once per session and keeps working either way.
 | `Tab` / `Shift+Tab` in Settings | Next / previous tab |
 | `f` in the license | Switch between the summary and the full terms |
 | `Alt+L` | Open the licence |
-| `Ctrl+Shift+R` | Reset keybindings, after a confirmation card |
+| `Ctrl+Alt+R` | Reset keybindings, after a confirmation card |
 
 The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
 included section opens inside the paper that includes it. The Files tab shows
@@ -94,7 +94,8 @@ the Git tab empty and `mut check` explains why.
 The Files tab also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
 and shown in the editor pane through the Kitty graphics protocol. While an
 image is on screen the inspector keeps focus, so Esc and `Ctrl+1` do not drop
-you into a text editor; open any text file to return to editing. Resizing the
+you into a text editor; open any text file to return to editing. Opening a card
+or the command palette hides the image until it closes. Resizing the
 inspector removes the page from the screen immediately, then waits half a
 second after the last Shift+Left or Shift+Right before rendering it again. The
 image is never retransmitted during a resize, only re-placed.
@@ -104,19 +105,19 @@ the editor pane, so a small screenshot and a large one both use the space.
 
 Esc in the editor opens Settings. About is a centred identity card: `μT` is
 typeset by the embedded engine in the active accent, inside a rounded square
-with a transparent background, then a rule, the version, "Made with <3 by
-Faris AlFarhan" with the heart in red, the licence, and a bottom-centred
-copyright. Tab switches section, Left and Right pick a field, Up and Down
+with a transparent background, then an empty line, the version, "Made with <3
+by Faris AlFarhan" with the heart in pastel pink, the licence, and a
+bottom-centred copyright. All four theme accents are typeset in the background
+at startup. Tab switches section, Left and Right pick a field, Up and Down
 change it. Editor handles tab width and scrolloff, Build handles automatic
 builds and the delay, Appearance cycles frost, ember, paper and monochrome
 live, and Keys lists every command; Enter then a chord fully reassigns it, so
-the old key stops working. Ctrl+Shift+R opens a confirmation card before
+the old key stops working. Ctrl+Alt+R opens a confirmation card before
 clearing every override. Every change is written to
 `$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
 committing. The command palette's `Extra: License` opens the licence, `Alt+L`
-opens it directly, and `f` expands the full terms. The keybinding card is a
-centred table with right-aligned keys, a vertical bar, and left-aligned
-descriptions.
+opens it directly, and `f` expands the full terms. The keybinding card is the
+original left-aligned list, generated from the registry.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

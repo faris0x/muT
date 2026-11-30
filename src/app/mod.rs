@@ -2511,6 +2511,15 @@ impl App {
         if !kitty::available() {
             return Ok(());
         }
+        // Overlays cover the editor, so the image goes with them.
+        if self.overlay.is_some() || self.setup.is_some() {
+            if let Some(image) = self.image.as_mut() {
+                if image.placement.take().is_some() {
+                    kitty::delete_placement(out, IMAGE_ID)?;
+                }
+            }
+            return Ok(());
+        }
         if self.image.is_none() {
             if self.image_reset {
                 kitty::delete_image(out, IMAGE_ID)?;
@@ -2518,7 +2527,14 @@ impl App {
             }
             return Ok(());
         }
-        let rect = crate::ui::editor_rect(self);
+        let area = crate::ui::editor_rect(self);
+        let caption_rows = crate::ui::editor::image_caption_rows(self, area.width);
+        let rect = ratatui::layout::Rect {
+            x: area.x,
+            y: area.y + caption_rows,
+            width: area.width,
+            height: area.height.saturating_sub(caption_rows),
+        };
         if rect.width < 2 || rect.height < 2 {
             return Ok(());
         }
@@ -3110,7 +3126,7 @@ impl App {
     }
 
     fn help_max_scroll(&self) -> usize {
-        let lines = crate::ui::help::content(&self.keymap, 82).len();
+        let lines = crate::ui::help::content(&self.keymap).len();
         let area = ratatui::layout::Rect::new(0, 0, self.width, self.height);
         let card = card::centred(area, 84, area.height.saturating_mul(3) / 4);
         lines.saturating_sub(usize::from(card.height.saturating_sub(2)))
@@ -3663,8 +3679,14 @@ impl App {
             return 0;
         }
         let width = u32::from(self.width.max(1));
-        let min = (width / 8).max(1);
-        let max = (width * 7 / 8).max(min);
+        let tab_min = u32::from(crate::ui::inspector::minimum_tab_width(self));
+        let editor_title = format!(" μT {} ", env!("CARGO_PKG_VERSION"));
+        let editor_min = u32::try_from(editor_title.chars().count() + 2).unwrap_or(10);
+        let min = (width / 8).max(tab_min).max(1).min(width);
+        let max = (width * 7 / 8)
+            .min(width.saturating_sub(editor_min))
+            .max(min)
+            .min(width);
         let desired = (f32::from(self.width.max(1)) * self.inspector.split).round() as u32;
         u16::try_from(desired.clamp(min, max)).unwrap_or(u16::MAX)
     }
@@ -4928,11 +4950,26 @@ mod tests {
         for _ in 0..40 {
             app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
         }
-        assert_eq!(u32::from(app.inspector_width()), 120 * 7 / 8);
+        assert!(u32::from(app.inspector_width()) <= 120 * 7 / 8);
+        let tab_min = u32::from(crate::ui::inspector::minimum_tab_width(&app));
         for _ in 0..40 {
             app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
         }
-        assert_eq!(u32::from(app.inspector_width()), 120 / 8);
+        assert_eq!(
+            u32::from(app.inspector_width()),
+            tab_min.max(120 / 8).max(1)
+        );
+    }
+
+    #[test]
+    fn a_narrow_window_keeps_the_tabs_visible() {
+        let mut app = App::with_size(None, 60, 24);
+        app.setup = None;
+        app.inspector.open = true;
+        let width = u32::from(app.inspector_width());
+        let tab_min = u32::from(crate::ui::inspector::minimum_tab_width(&app));
+        assert!(width >= tab_min.min(60));
+        assert!(width <= 60);
     }
 
     #[test]

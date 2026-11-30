@@ -132,7 +132,7 @@ pub static REGISTRY: &[CommandSpec] = &[
         category: Category::App,
         keys: &[Chord::new(
             KeyCode::Char('r'),
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            KeyModifiers::CONTROL.union(KeyModifiers::ALT),
         )],
     },
     CommandSpec {
@@ -417,7 +417,7 @@ pub static REGISTRY: &[CommandSpec] = &[
         category: Category::Select,
         keys: &[Chord::new(
             KeyCode::Home,
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            KeyModifiers::CONTROL.union(KeyModifiers::ALT),
         )],
     },
     CommandSpec {
@@ -426,7 +426,7 @@ pub static REGISTRY: &[CommandSpec] = &[
         category: Category::Select,
         keys: &[Chord::new(
             KeyCode::End,
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            KeyModifiers::CONTROL.union(KeyModifiers::ALT),
         )],
     },
 ];

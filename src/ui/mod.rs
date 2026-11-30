@@ -41,8 +41,9 @@ pub fn preview_rect(app: &App) -> Rect {
     let [_, inspector_area] =
         Layout::horizontal([Constraint::Min(1), Constraint::Length(width)]).areas(content_area);
     let inner = Block::bordered().inner(inspector_area);
+    let footer = crate::ui::inspector::footer_height(app, inner.width);
     let [preview_area, _] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+        Layout::vertical([Constraint::Min(1), Constraint::Length(footer)]).areas(inner);
     preview_area
 }
 
@@ -104,21 +105,32 @@ pub fn render(app: &App, frame: &mut Frame) {
 
 fn render_editor_pane(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let focused = app.focus == Focus::Editor;
-    let title = Line::from(vec![
-        Span::styled(
+    let version = format!(" μT {} ", env!("CARGO_PKG_VERSION"));
+    let short = " μT ";
+    let available = usize::from(area.width.saturating_sub(2));
+    let mut title = Vec::new();
+    if available >= version.chars().count() {
+        title.push(Span::styled(
             " μT ",
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
+        ));
+        title.push(Span::styled(
             format!("{} ", env!("CARGO_PKG_VERSION")),
             Style::default().fg(theme.dim),
-        ),
-    ]);
+        ));
+    } else if available >= short.chars().count() {
+        title.push(Span::styled(
+            " μT ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
 
     let block = Block::bordered()
-        .title(title)
+        .title(Line::from(title))
         .border_style(Style::default().fg(if focused { theme.accent } else { theme.border }))
         .style(Style::default().bg(theme.bg));
     let inner = block.inner(area);

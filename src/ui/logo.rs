@@ -13,6 +13,7 @@ use crate::tex::{BuildRequest, TexBackend};
 const SOURCE: &str = r"\documentclass{article}
 \usepackage[paperwidth=4cm,paperheight=4cm,margin=0pt]{geometry}
 \usepackage{tikz}
+\usepackage{graphicx}
 \usepackage{xcolor}
 \definecolor{accent}{RGB}{__R__,__G__,__B__}
 \pagecolor{black}
@@ -21,7 +22,7 @@ const SOURCE: &str = r"\documentclass{article}
 \begin{document}
 \begin{tikzpicture}[x=1cm,y=1cm]
 \draw[accent, line width=2.4pt, rounded corners=12pt] (0.2438,0.2438) rectangle (3.7562,3.7562);
-\node[accent] at (2,2) {\fontsize{64}{68}\selectfont $\mu T$};
+\node[accent] at (2,2) {\resizebox{2.8cm}{!}{$\mu T$}};
 \end{tikzpicture}
 \end{document}
 ";

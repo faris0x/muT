@@ -17,8 +17,8 @@ use crate::ui::card;
 use crate::ui::theme;
 
 const TABS: [&str; 5] = ["About", "Editor", "Build", "Appearance", "Keys"];
-const ABOUT_HEIGHT: u16 = 9;
-const LOGO_ROWS: u16 = 4;
+const LOGO_ROWS_MAX: u16 = 6;
+const ABOUT_TEXT_ROWS: u16 = 5;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     let theme = app.theme;
@@ -108,7 +108,7 @@ fn render_about(app: &App, frame: &mut Frame, area: Rect) {
         .add_modifier(Modifier::BOLD);
     let mut lines = Vec::new();
     if app.logo.is_some() || app.logo_pending {
-        for _ in 0..LOGO_ROWS {
+        for _ in 0..logo_rows(area) {
             lines.push(Line::from(""));
         }
     } else {
@@ -167,20 +167,29 @@ fn render_about(app: &App, frame: &mut Frame, area: Rect) {
     );
 }
 
+/// How many logo rows the current card can afford.
+fn logo_rows(area: Rect) -> u16 {
+    LOGO_ROWS_MAX
+        .min(area.height.saturating_sub(ABOUT_TEXT_ROWS))
+        .max(1)
+}
+
 /// The centred About block and the rows reserved for the logo image.
 fn about_layout(area: Rect) -> (Rect, Rect) {
-    let top = area.y + area.height.saturating_sub(ABOUT_HEIGHT + 1) / 2;
+    let rows = logo_rows(area);
+    let height = rows + ABOUT_TEXT_ROWS;
+    let top = area.y + area.height.saturating_sub(height + 1) / 2;
     let block = Rect {
         x: area.x,
         y: top,
         width: area.width,
-        height: ABOUT_HEIGHT.min(area.height),
+        height: height.min(area.height),
     };
     let logo = Rect {
         x: area.x,
         y: top,
         width: area.width,
-        height: LOGO_ROWS.min(block.height),
+        height: rows.min(block.height),
     };
     (block, logo)
 }
