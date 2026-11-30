@@ -1492,7 +1492,16 @@ impl App {
             self.set_message("The build worker is not running");
             return;
         };
-        let request = BuildRequest { path, text, files };
+        let shell_escape = self
+            .project
+            .as_ref()
+            .is_some_and(|project| project.manifest.shell_escape);
+        let request = BuildRequest {
+            path,
+            text,
+            files,
+            shell_escape,
+        };
         if tx.send(request).is_err() {
             self.build_tx = None;
             self.set_message("The build worker stopped");

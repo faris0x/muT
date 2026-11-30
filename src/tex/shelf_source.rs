@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use phitex_live::host::Host;
+use phitex_live::session::Job;
 use phitex_shelf::{Fetch, Files, Index, PackSource, SCHEMAS, TL};
 use phitex_tex::{Finder, ToolFinder, ToolSearch};
 
@@ -136,6 +137,10 @@ impl Host for ShelfMachine {
                 .find_in(&name, format)
                 .map(|(path, bytes)| (path, bytes.to_vec()))
         }))
+    }
+
+    fn shell_hook(&self, job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
+        super::embedded::process_shell_hook(job)
     }
 }
 

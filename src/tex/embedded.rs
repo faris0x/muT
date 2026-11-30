@@ -9,6 +9,7 @@
 //! source swaps in behind the same `Host` trait later.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -40,6 +41,7 @@ struct Active {
     path: PathBuf,
     stem: String,
     out_dir: PathBuf,
+    shell_escape: bool,
     session: Session,
 }
 
@@ -74,13 +76,12 @@ impl PhitexBackend {
         let path = &request.path;
         let text = &request.text;
         let start = Instant::now();
-        let recreate = self
-            .active
-            .as_ref()
-            .is_none_or(|active| active.path.as_path() != path.as_path());
+        let recreate = self.active.as_ref().is_none_or(|active| {
+            active.path.as_path() != path.as_path() || active.shell_escape != request.shell_escape
+        });
 
         if recreate {
-            match make_active(path, text, &self.cache, self.source) {
+            match make_active(path, text, &self.cache, self.source, request.shell_escape) {
                 Ok(active) => self.active = Some(active),
                 Err(error) => return BuildReport::error(error),
             }
@@ -116,7 +117,13 @@ impl TexBackend for PhitexBackend {
     }
 }
 
-fn make_active(path: &Path, text: &str, cache: &Path, source: TexSource) -> Result<Active, String> {
+fn make_active(
+    path: &Path,
+    text: &str,
+    cache: &Path,
+    source: TexSource,
+    shell_escape: bool,
+) -> Result<Active, String> {
     let engine = phitex_live::tex::engine("pdflatex")?;
     let stem = path
         .file_stem()
@@ -144,7 +151,7 @@ fn make_active(path: &Path, text: &str, cache: &Path, source: TexSource) -> Resu
         synctex: true,
         origins: false,
         recorder: false,
-        shell_escape: false,
+        shell_escape,
         pdf_date: now_seconds(),
         fixpoint: true,
         cache_limit: None,
@@ -168,6 +175,7 @@ fn make_active(path: &Path, text: &str, cache: &Path, source: TexSource) -> Resu
         path: path.to_path_buf(),
         stem,
         out_dir,
+        shell_escape,
         session,
     })
 }
@@ -258,6 +266,170 @@ fn now_seconds() -> i64 {
         .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(0))
 }
 
+/// Runs `\write18` commands in a scratch directory. Only reachable when the
+/// project sets `shell_escape = true`; minted needs it.
+struct ProcessShell {
+    root: PathBuf,
+    next: std::sync::atomic::AtomicU64,
+    env: Vec<(String, String)>,
+}
+
+impl ProcessShell {
+    fn new() -> Self {
+        Self {
+            root: crate::config::paths::cache_dir().join("shell"),
+            next: std::sync::atomic::AtomicU64::new(0),
+            env: texlive_environment(),
+        }
+    }
+}
+
+/// Scripts run by `\write18` expect the variables a TeX Live binary gives
+/// them. latexminted refuses to start without `SELFAUTOLOC` and friends.
+fn texlive_environment() -> Vec<(String, String)> {
+    const KEYS: [&str; 7] = [
+        "SELFAUTOLOC",
+        "SELFAUTODIR",
+        "SELFAUTOPARENT",
+        "TEXMFDIST",
+        "TEXMFVAR",
+        "TEXMFCONFIG",
+        "TEXMFHOME",
+    ];
+    let mut vars = Vec::new();
+    for key in KEYS {
+        if let Some(value) = std::env::var_os(key) {
+            vars.push((key.to_string(), value.to_string_lossy().into_owned()));
+            continue;
+        }
+        let Ok(output) = Command::new("kpsewhich")
+            .arg(format!("--var-value={key}"))
+            .output()
+        else {
+            continue;
+        };
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if output.status.success() && !value.is_empty() {
+            vars.push((key.to_string(), value));
+        }
+    }
+    vars
+}
+
+impl phitex_tex::ShellHook for ProcessShell {
+    fn run(&self, command: &str, files: &[(String, Arc<[u8]>)]) -> phitex_tex::ShellRan {
+        use std::sync::atomic::Ordering;
+
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let directory = self.root.join(format!("{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            return phitex_tex::ShellRan {
+                status: 127 << 8,
+                why: format!("cannot create {}: {error}", directory.display()),
+                ..phitex_tex::ShellRan::default()
+            };
+        }
+
+        let mut given: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+        for (name, bytes) in files {
+            let path = directory.join(name);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, bytes);
+            given.push((name.clone(), bytes.to_vec()));
+        }
+
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .current_dir(&directory)
+            .envs(
+                self.env
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )
+            .output();
+
+        let mut ran = phitex_tex::ShellRan::default();
+        match output {
+            Ok(output) => {
+                ran.status = output.status.code().map_or(127 << 8, |code| code << 8);
+                ran.stdout = output.stdout;
+                if !output.status.success() {
+                    tracing::warn!(
+                        command,
+                        status = %output.status,
+                        stderr = %String::from_utf8_lossy(&output.stderr),
+                        "shell command failed"
+                    );
+                }
+            }
+            Err(error) => {
+                ran.status = 127 << 8;
+                ran.why = error.to_string();
+            }
+        }
+
+        if ran.why.is_empty() {
+            let mut produced = Vec::new();
+            collect_files(&directory, &directory, &mut produced);
+            produced.sort();
+            for (name, bytes) in produced {
+                let unchanged = given
+                    .iter()
+                    .any(|(old_name, old)| *old_name == name && *old == bytes);
+                if !unchanged {
+                    ran.wrote.push((name, bytes));
+                }
+            }
+            for (name, _) in &given {
+                if !directory.join(name).exists() {
+                    ran.removed.push(name.clone());
+                }
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&directory);
+        ran
+    }
+}
+
+fn collect_files(root: &Path, directory: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    let Ok(read) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            collect_files(root, &path, out);
+            continue;
+        }
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let name = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        out.push((name, bytes));
+    }
+}
+
+/// A process-backed `\write18` runner for hosts that opt in.
+pub(crate) fn process_shell_hook(job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
+    job.shell_escape
+        .then(|| Arc::new(ProcessShell::new()) as Arc<dyn phitex_tex::ShellHook>)
+}
+
 struct Machine {
     tree: Arc<Tree>,
     format_tree: Arc<Tree>,
@@ -317,6 +489,10 @@ impl Host for Machine {
             let bytes = std::fs::read(&path).ok()?;
             Some((path.to_string_lossy().into_owned(), bytes))
         }))
+    }
+
+    fn shell_hook(&self, job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
+        process_shell_hook(job)
     }
 }
 

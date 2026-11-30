@@ -35,9 +35,10 @@ shell_escape = false
 - `default` is one of the entrypoints.
 - Only entrypoints may contain `\documentclass`.
 - No other `.tex` file may sit in the root.
-- `[build].shell_escape` defaults to `false`. The embedded engine has no
-  shell escape, no xelatex or lualatex and no biber, so there is no engine
-  selection.
+- `[build].shell_escape` defaults to `false`. Setting it to `true` lets
+  `\write18` run commands from the document, which `minted` needs. Those
+  commands run as child processes and their tools must be on `PATH`. Engine
+  selection is not expressible in schema 1: the embedded engine is pdfTeX.
 
 ## Layout
 

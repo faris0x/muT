@@ -19,6 +19,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
         path: path.clone(),
         text: text.clone(),
         files: Vec::new(),
+        shell_escape: false,
     });
     eprintln!(
         "first: success={} elapsed={:?}",
@@ -44,6 +45,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
         path,
         text: edited,
         files: Vec::new(),
+        shell_escape: false,
     });
     eprintln!(
         "second: success={} elapsed={:?}",
@@ -67,6 +69,7 @@ fn shelf_builds_without_texlive() {
         path: path.clone(),
         text: text.clone(),
         files: Vec::new(),
+        shell_escape: false,
     });
     eprintln!(
         "shelf: success={} elapsed={:?} pdf={:?}",
@@ -90,6 +93,7 @@ fn shelf_builds_without_texlive() {
         path,
         text: edited,
         files: Vec::new(),
+        shell_escape: false,
     });
     eprintln!(
         "shelf edit: success={} elapsed={:?}",
@@ -110,6 +114,7 @@ fn shelf_reports_the_error_line() {
         path,
         text,
         files: Vec::new(),
+        shell_escape: false,
     });
     eprintln!(
         "shelf error: success={} problems={:?}",
@@ -140,6 +145,7 @@ fn builds_an_unsaved_included_buffer() {
         path: path.clone(),
         text: text.clone(),
         files: Vec::new(),
+        shell_escape: false,
     });
     assert!(first.success, "the first build failed");
     let before = std::fs::read(first.pdf.expect("a PDF")).expect("the PDF");
@@ -152,6 +158,7 @@ fn builds_an_unsaved_included_buffer() {
         path,
         text,
         files: vec![(intro, edited)],
+        shell_escape: false,
     });
     assert!(second.success, "the unsaved edit failed");
     let after = std::fs::read(second.pdf.expect("a PDF")).expect("the PDF");

@@ -105,6 +105,10 @@ default = "main.tex"
 shell_escape = false
 ```
 
+`shell_escape = true` lets `\write18` run commands from the document, through
+child processes. Minted needs it, and the tools it calls must be on `PATH`.
+It is opt in per project.
+
 The root holds `.gitignore`, `.editorconfig`, `README.md`, `mutproject.toml`,
 the declared entrypoints, and the content directories `sections/`, `figures/`,
 `data/`, `bib/`, `sty/`, `scripts/` alongside generated `build/`. Section

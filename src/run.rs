@@ -95,6 +95,7 @@ pub fn build(entrypoint: Option<String>) -> Result<(), String> {
         path: path.clone(),
         text,
         files: Vec::new(),
+        shell_escape: manifest.shell_escape,
     });
 
     for problem in &report.problems {

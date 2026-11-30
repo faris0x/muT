@@ -89,6 +89,9 @@ pub struct BuildRequest {
     /// Open buffers other than the root, by path. They are the editor's
     /// text, which may be newer than the file on disk.
     pub files: Vec<(PathBuf, String)>,
+    /// Allow `\write18` to run commands. Projects opt in through
+    /// `[build] shell_escape`; minted needs it.
+    pub shell_escape: bool,
 }
 
 /// The engine. One backend lives for the process, so the session keeps its

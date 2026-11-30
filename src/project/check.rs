@@ -159,19 +159,7 @@ impl Checker {
 
     fn load_manifest(&mut self) {
         match manifest::load(&self.root) {
-            Ok(manifest) => {
-                if manifest.shell_escape {
-                    let path = self.root.join(manifest::FILE_NAME);
-                    self.warn(
-                        "build.shell-escape",
-                        Some(&path),
-                        None,
-                        "shell escape is not supported by the embedded engine; minted builds will fail"
-                            .to_string(),
-                    );
-                }
-                self.manifest = Some(manifest);
-            }
+            Ok(manifest) => self.manifest = Some(manifest),
             Err(error) => {
                 let path = self.root.join(manifest::FILE_NAME);
                 let path = path.exists().then_some(path);
