@@ -10,7 +10,7 @@ pkgrel=1
 pkgdesc="Terminal-based LaTeX editor with pdflatex build and Zathura preview"
 arch=('x86_64')
 url="https://github.com/faris0x/muT"
-license=('MIT')
+license=('AGPL-3.0-only')
 depends=(
   'texlive-core'
   'zathura'

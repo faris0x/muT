@@ -9,6 +9,7 @@ pub mod editor;
 pub mod help;
 pub mod inspector;
 pub mod license;
+pub mod logo;
 pub mod palette;
 pub mod settings;
 pub mod setup;

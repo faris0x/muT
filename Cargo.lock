@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "mut"
-version = "2.0.0-alpha.16"
+version = "2.0.0-alpha.17"
 dependencies = [
  "base64 0.22.1",
  "color-eyre",
@@ -1781,7 +1781,7 @@ dependencies = [
 [[package]]
 name = "phitex-biber"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-codecs",
  "unicode-normalization",
@@ -1790,16 +1790,17 @@ dependencies = [
 [[package]]
 name = "phitex-bibtex"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-codecs"
 version = "0.0.0"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-defuse"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
@@ -1808,7 +1809,7 @@ dependencies = [
 [[package]]
 name = "phitex-dvi"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-pdf",
  "phitex-typeset",
@@ -1818,22 +1819,22 @@ dependencies = [
 [[package]]
 name = "phitex-gftopk"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-graphite"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-kpse"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-live"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-bibtex",
  "phitex-codecs",
@@ -1847,12 +1848,12 @@ dependencies = [
 [[package]]
 name = "phitex-makeindex"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-mf"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-gftopk",
 ]
@@ -1860,7 +1861,7 @@ dependencies = [
 [[package]]
 name = "phitex-otf"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "brotli-decompressor",
  "harfrust",
@@ -1874,7 +1875,7 @@ dependencies = [
 [[package]]
 name = "phitex-pdf"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-codecs",
  "phitex-tfm",
@@ -1884,7 +1885,7 @@ dependencies = [
 [[package]]
 name = "phitex-ps"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "libm",
  "phitex-codecs",
@@ -1893,7 +1894,7 @@ dependencies = [
 [[package]]
 name = "phitex-render"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "hayro 0.8.0",
 ]
@@ -1901,7 +1902,7 @@ dependencies = [
 [[package]]
 name = "phitex-shelf"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "phitex-codecs",
  "serde_json",
@@ -1910,12 +1911,12 @@ dependencies = [
 [[package]]
 name = "phitex-source"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-tex"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "icu_locale_core",
  "icu_segmenter",
@@ -1940,17 +1941,17 @@ dependencies = [
 [[package]]
 name = "phitex-tfm"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-typeset"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 
 [[package]]
 name = "phitex-xdvipdfmx"
 version = "0.0.0"
-source = "git+https://github.com/accl-kaust/PhiTeX?rev=69eea3393206fe553b77266df1bd3be98402d6b4#69eea3393206fe553b77266df1bd3be98402d6b4"
+source = "git+https://github.com/accl-kaust/PhiTeX?rev=64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab#64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab"
 dependencies = [
  "libm",
  "phitex-codecs",

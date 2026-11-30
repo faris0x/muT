@@ -67,6 +67,7 @@ card once per session and keeps working either way.
 | `Enter` | New line, keeping the indentation |
 | `Tab` | Four spaces |
 | `Esc` | Clear a selection; otherwise open Settings (editor) |
+| `Tab` / `Shift+Tab` in Settings | Next / previous tab |
 | `f` in the license | Switch between the summary and the full terms |
 
 The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
@@ -99,11 +100,15 @@ image is never retransmitted during a resize, only re-placed.
 GIFs animate at their own frame delays. Images scale in both directions to fit
 the editor pane, so a small screenshot and a large one both use the space.
 
-Esc in the editor opens Settings. About shows the version, the embedded engine
-and the current project; Editor, Build, Appearance and Keys show the live
-values, read-only for now. The command palette's `Extra: License` opens the
-licence, and `f` there expands the full terms. The keybinding card is a centred
-table with right-aligned keys and left-aligned descriptions.
+Esc in the editor opens Settings. About is a centred identity card with the
+boxed `μT` logo, version, credit and licence. Editor changes tab width and
+scrolloff, Build toggles automatic builds and the delay, Appearance cycles
+frost, ember, paper and monochrome live, and Keys lists every command, where
+Enter then a chord rebinds it. Every change is written to
+`$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
+committing. The command palette's `Extra: License` opens the licence, and `f`
+there expands the full terms. The keybinding card is a centred table with
+right-aligned keys and left-aligned descriptions.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.
@@ -150,7 +155,7 @@ file. `mut init --no-git` scaffolds without version control.
 
 ```toml
 [theme]
-name = "frost"              # frost, ember or paper
+name = "frost"              # frost, ember, paper or monochrome
 
 [editor]
 tab_width = 4

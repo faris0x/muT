@@ -1,6 +1,6 @@
 [package]
 name = "mut"
-version = "2.0.0-alpha.16"
+version = "2.0.0-alpha.17"
 edition = "2021"
 rust-version = "1.90"
 description = "A terminal LaTeX studio (μT)"
@@ -38,10 +38,10 @@ unicode-width = "0.2"
 
 # LaTeX engine, wired up in phase 3. Pinned to a reviewed revision because the
 # upstream crates are not published and the API is still alpha.
-phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
-phitex-kpse = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
-phitex-tex = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
-phitex-shelf = { git = "https://github.com/accl-kaust/PhiTeX", rev = "69eea3393206fe553b77266df1bd3be98402d6b4" }
+phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
+phitex-kpse = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
+phitex-tex = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
+phitex-shelf = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
 serde_json = "1"
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
@@ -79,9 +79,3 @@ missing_panics_doc = "allow"
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
 doc_markdown = "allow"
-
-# PhiTeX main and dev both pass a boxed array to Iterator::chain, which stable
-# rejects. This is the same iteration spelled out. Drop the patch when upstream
-# fixes crates/codecs/src/deflate.rs:992.
-[patch."https://github.com/accl-kaust/PhiTeX"]
-phitex-codecs = { path = "vendor/phitex-codecs" }

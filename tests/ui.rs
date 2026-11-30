@@ -270,3 +270,17 @@ fn the_git_tab_shows_the_branch_and_changes() {
     assert!(text.contains("1 staged"));
     assert!(text.contains("paper.tex"));
 }
+
+#[test]
+fn the_about_page_shows_the_identity() {
+    let mut app = App::with_size(None, 120, 40);
+    app.setup = None;
+    app.focus = Focus::Editor;
+    app.handle_key(key(KeyCode::Esc));
+
+    let text = text(&render(&app, 120, 40));
+    assert!(text.contains("μT"));
+    assert!(text.contains("Made with <3"));
+    assert!(text.contains("AGPL-3.0 only"));
+    assert!(text.contains("Copyright © 2026"));
+}

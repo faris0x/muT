@@ -1,19 +1,24 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The settings card. A scaffold: it reads the live configuration and the
-//! project, and the tabs explain where each value is edited.
+//! The settings card. Values persist to the user config only; no project file
+//! is ever written from here.
 
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{App, SettingsState};
+use crate::app::{App, Overlay, SettingsState};
+use crate::commands::keymap::format_chord;
+use crate::commands::REGISTRY;
 use crate::ui::card;
+use crate::ui::theme;
 
 const TABS: [&str; 5] = ["About", "Editor", "Build", "Appearance", "Keys"];
+const ABOUT_HEIGHT: u16 = 8;
+const LOGO_ROWS: u16 = 4;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     let theme = app.theme;
@@ -68,20 +73,24 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
         rule_area,
     );
 
-    let lines = content(app, state.tab);
-    let visible = usize::from(content_area.height);
-    let scroll = state.scroll.min(lines.len().saturating_sub(visible));
-    let shown: Vec<Line> = lines
-        .into_iter()
-        .skip(scroll)
-        .take(visible)
-        .map(|line| line.style(Style::default().fg(theme.fg).bg(theme.bg)))
-        .collect();
-    frame.render_widget(Paragraph::new(shown).style(base), content_area);
+    match state.tab {
+        0 => render_about(app, frame, content_area),
+        4 => render_keys(app, frame, content_area, state),
+        _ => render_values(app, frame, content_area, state),
+    }
 
+    let footer = if let Some(id) = &state.capture {
+        format!(" Press a key for {id}   Esc cancel ")
+    } else if state.tab == 4 {
+        " Enter rebind   j/k select   Tab tab   Esc close".to_string()
+    } else if state.tab == 0 {
+        " Tab tab   Esc close".to_string()
+    } else {
+        " Tab tab   j/k field   ←/→ change   Esc close".to_string()
+    };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            " ←/→ tab   j/k scroll   Esc close",
+            footer,
             Style::default().fg(theme.dim).bg(theme.bg),
         )))
         .alignment(Alignment::Center)
@@ -90,78 +99,230 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     );
 }
 
-fn content(app: &App, tab: usize) -> Vec<Line<'static>> {
-    match tab {
-        0 => {
-            let (root, entry) = app.project.as_ref().map_or_else(
-                || ("no project open".to_string(), String::new()),
-                |project| {
-                    (
-                        project.root.display().to_string(),
-                        project.manifest.default.clone(),
-                    )
-                },
-            );
-            vec![
-                Line::from(""),
-                Line::from(format!("  μT {}", env!("CARGO_PKG_VERSION"))),
-                Line::from("  A terminal LaTeX studio."),
-                Line::from(""),
-                Line::from("  Engine: PhiTeX, embedded. No TeX installation needed."),
-                Line::from(format!("  Project: {root}")),
-                Line::from(if entry.is_empty() {
-                    "  Entrypoint: none".to_string()
-                } else {
-                    format!("  Entrypoint: {entry}")
-                }),
-                Line::from(""),
-                Line::from("  License: open Extra: License from the command palette."),
-            ]
+fn render_about(app: &App, frame: &mut Frame, area: Rect) {
+    let theme = app.theme;
+    let base = Style::default().bg(theme.bg);
+    let logo_style = Style::default()
+        .fg(theme.accent)
+        .bg(theme.bg)
+        .add_modifier(Modifier::BOLD);
+    let mut lines = Vec::new();
+    if app.logo.is_some() || app.logo_pending {
+        for _ in 0..LOGO_ROWS {
+            lines.push(Line::from(""));
         }
+    } else {
+        lines.push(Line::from(Span::styled("╭──────╮", logo_style)));
+        lines.push(Line::from(Span::styled("│  μT  │", logo_style)));
+        lines.push(Line::from(Span::styled("╰──────╯", logo_style)));
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        format!("Version {}", env!("CARGO_PKG_VERSION")),
+        Style::default().fg(theme.fg).bg(theme.bg),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Made with <3 by Faris Alfarhan",
+        Style::default().fg(theme.fg).bg(theme.bg),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Licensed AGPL-3.0 only",
+        Style::default().fg(theme.fg).bg(theme.bg),
+    )));
+
+    let (block, _) = about_layout(area);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .style(base),
+        block,
+    );
+
+    let copyright = Rect {
+        x: area.x,
+        y: area.y + area.height.saturating_sub(1),
+        width: area.width,
+        height: 1,
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "Copyright © 2026 Faris Alfarhan",
+            Style::default().fg(theme.dim).bg(theme.bg),
+        )))
+        .alignment(Alignment::Center)
+        .style(base),
+        copyright,
+    );
+}
+
+/// The centred About block and the rows reserved for the logo image.
+fn about_layout(area: Rect) -> (Rect, Rect) {
+    let top = area.y + area.height.saturating_sub(ABOUT_HEIGHT + 1) / 2;
+    let block = Rect {
+        x: area.x,
+        y: top,
+        width: area.width,
+        height: ABOUT_HEIGHT.min(area.height),
+    };
+    let logo = Rect {
+        x: area.x,
+        y: top,
+        width: area.width,
+        height: LOGO_ROWS.min(block.height),
+    };
+    (block, logo)
+}
+
+/// Where the typeset logo goes, when the About tab is on screen.
+pub fn about_logo_rect(app: &App) -> Option<Rect> {
+    let Overlay::Settings(state) = app.overlay()? else {
+        return None;
+    };
+    if state.tab != 0 {
+        return None;
+    }
+    let area = Rect::new(0, 0, app.width, app.height);
+    let rect = card::centred(area, 84, area.height.saturating_mul(3) / 5);
+    let inner = Block::bordered().inner(rect);
+    let [_, _, content, _] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    let (_, logo) = about_layout(content);
+    Some(logo)
+}
+
+fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
+    let theme = app.theme;
+    let base = Style::default().bg(theme.bg);
+    let row = |index: usize, label: &str, value: String| {
+        let selected = index == state.field;
+        let style = if selected {
+            Style::default()
+                .fg(theme.accent)
+                .bg(theme.selection_bg)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.fg).bg(theme.bg)
+        };
+        let marker = if selected { "›" } else { " " };
+        Line::from(Span::styled(
+            format!(" {marker} {label:<20} {value}"),
+            style,
+        ))
+    };
+    let lines = match state.tab {
         1 => vec![
             Line::from(""),
-            Line::from(format!(
-                "  Tab width: {} spaces",
-                app.config.editor.tab_width
-            )),
-            Line::from(format!("  Scrolloff: {} rows", app.config.editor.scrolloff)),
+            row(
+                0,
+                "Tab width",
+                format!("{} spaces", app.config.editor.tab_width),
+            ),
+            row(
+                1,
+                "Scrolloff",
+                format!("{} rows", app.config.editor.scrolloff),
+            ),
             Line::from(""),
-            Line::from("  Edit these in the config file below, then restart."),
-            Line::from(format!(
-                "  {}",
-                crate::config::paths::config_file().display()
+            Line::from(Span::styled(
+                "  Changes apply at once and save to the user config.",
+                Style::default().fg(theme.dim).bg(theme.bg),
             )),
         ],
         2 => vec![
             Line::from(""),
-            Line::from(format!(
-                "  Automatic build: {}",
-                if app.config.build.auto { "on" } else { "off" }
+            row(
+                0,
+                "Automatic build",
+                if app.config.build.auto {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+            ),
+            row(1, "Delay", format!("{} ms", app.config.build.delay_ms)),
+            Line::from(""),
+            Line::from(Span::styled(
+                "  Shell escape and entrypoints live in mutproject.toml.",
+                Style::default().fg(theme.dim).bg(theme.bg),
             )),
-            Line::from(format!("  Build delay: {} ms", app.config.build.delay_ms)),
-            Line::from(format!("  TeX files: {}", app.config.tex.files)),
-            Line::from(""),
-            Line::from("  Shell escape comes from mutproject.toml, per project."),
-            Line::from("  Build output goes to build/<stem>.pdf."),
-        ],
-        3 => vec![
-            Line::from(""),
-            Line::from(format!("  Theme: {}", app.config.theme.name)),
-            Line::from(""),
-            Line::from("  Available themes: frost, ember, paper."),
-            Line::from("  Edit [theme] name in the config file, then restart."),
-        ],
-        _ => vec![
-            Line::from(""),
-            Line::from("  Bindings live in the config file:"),
-            Line::from(format!(
-                "  {}",
-                crate::config::paths::config_file().display()
+            Line::from(Span::styled(
+                "  They are project files, so they are not edited here.",
+                Style::default().fg(theme.dim).bg(theme.bg),
             )),
-            Line::from(""),
-            Line::from("  Every action is a command; the palette lists them."),
-            Line::from("  F1 shows the resolved keybindings."),
-            Line::from("  Editor: Esc opens this page. Inspector: Esc returns to the editor."),
         ],
+        _ => {
+            let mut lines = vec![
+                Line::from(""),
+                row(0, "Theme", app.config.theme.name.clone()),
+            ];
+            lines.push(Line::from(""));
+            for name in theme::NAMES {
+                let style = if name == app.config.theme.name {
+                    Style::default()
+                        .fg(theme.accent)
+                        .bg(theme.bg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.dim).bg(theme.bg)
+                };
+                lines.push(Line::from(Span::styled(format!("    {name}"), style)));
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "  Left and Right apply the theme immediately.",
+                Style::default().fg(theme.dim).bg(theme.bg),
+            )));
+            lines
+        }
+    };
+    frame.render_widget(Paragraph::new(lines).style(base), area);
+}
+
+fn render_keys(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
+    let theme = app.theme;
+    let base = Style::default().bg(theme.bg);
+    let [header_area, list_area] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            format!(" {:<44} {}", "Command", "Key"),
+            Style::default().fg(theme.dim).bg(theme.bg),
+        )))
+        .style(base),
+        header_area,
+    );
+    let visible = usize::from(list_area.height);
+    let width = usize::from(list_area.width);
+    let offset = state.selected.saturating_sub(visible.saturating_sub(1));
+    let mut lines = Vec::with_capacity(visible);
+    for (index, spec) in REGISTRY.iter().enumerate().skip(offset).take(visible) {
+        let selected = index == state.selected;
+        let background = if selected {
+            theme.selection_bg
+        } else {
+            theme.bg
+        };
+        let keys = app
+            .keymap
+            .keys_for(spec.id)
+            .iter()
+            .map(|chord| format_chord(*chord))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let title_width = width.saturating_sub(24);
+        let title: String = spec.title.chars().take(title_width).collect();
+        let text = format!(" {title:<title_width$} {keys}");
+        let text: String = text.chars().take(width).collect();
+        lines.push(Line::from(Span::styled(
+            text,
+            Style::default().fg(theme.fg).bg(background),
+        )));
     }
+    frame.render_widget(Paragraph::new(lines).style(base), list_area);
 }

@@ -8,7 +8,7 @@ pub mod paths;
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::commands::Keymap;
 
@@ -31,7 +31,7 @@ files = "shelf"             # shelf: no TeX install | texlive: kpathsea
 # "ctrl+q" = "file.save"
 "#;
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: ThemeConfig,
@@ -41,20 +41,20 @@ pub struct Config {
     pub keys: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ThemeConfig {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct EditorConfig {
     pub tab_width: usize,
     pub scrolloff: usize,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct TexConfig {
     /// `shelf` for the packaged files, `texlive` for the machine's install.
@@ -69,7 +69,7 @@ impl Default for TexConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct BuildConfig {
     /// Rebuild shortly after an edit, without waiting for Ctrl+B.
@@ -143,6 +143,17 @@ impl Config {
 
     pub fn keymap(&self) -> Keymap {
         Keymap::build(&self.keys)
+    }
+
+    /// Write the live configuration back to disk. Comments in the old file are
+    /// not preserved; the settings card is the structured editor.
+    pub fn save(&self) -> Result<(), String> {
+        let path = paths::config_file();
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+        }
+        let text = toml::to_string_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::write(&path, text).map_err(|error| error.to_string())
     }
 }
 

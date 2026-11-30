@@ -72,6 +72,12 @@ pub struct LicenseState {
 pub struct SettingsState {
     pub tab: usize,
     pub scroll: usize,
+    /// The selected row on the Editor and Build tabs.
+    pub field: usize,
+    /// The selected command on the Keys tab.
+    pub selected: usize,
+    /// A command id waiting for the next chord.
+    pub capture: Option<String>,
 }
 
 pub struct TextView {
@@ -142,6 +148,8 @@ impl Default for Inspector {
 const PREVIEW_IDS: [u32; 2] = [100, 102];
 /// The editor's image viewer owns this graphics id.
 const IMAGE_ID: u32 = 104;
+/// The typeset About logo.
+const LOGO_ID: u32 = 106;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
 /// The fit-page upload is rendered at this multiple of the pane's pixel width.
@@ -389,6 +397,11 @@ pub struct App {
     pub build_log: Vec<String>,
     pub preview: Preview,
     pub image: Option<ImageView>,
+    pub logo: Option<Arc<crate::ui::logo::Logo>>,
+    pub logo_pending: bool,
+    logo_rx: Option<Receiver<Option<Arc<crate::ui::logo::Logo>>>>,
+    logo_placed: bool,
+    logo_placement: Option<ImagePlacement>,
     pub synctex: Option<crate::tex::synctex::SyncTex>,
     pub workspace: Workspace,
     pub outline: Vec<OutlineItem>,
@@ -534,6 +547,11 @@ impl App {
             build_log: Vec::new(),
             preview: Preview::default(),
             image: None,
+            logo: None,
+            logo_pending: false,
+            logo_rx: None,
+            logo_placed: false,
+            logo_placement: None,
             synctex: None,
             workspace: Workspace::default(),
             outline: Vec::new(),
@@ -1160,6 +1178,7 @@ impl App {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
             self.poll_setup();
+            self.poll_logo();
             self.tick_project();
             self.tick_build();
             self.tick_preview();
@@ -1175,6 +1194,7 @@ impl App {
                 self.dirty = false;
                 self.present_preview(tui.backend_mut())?;
                 self.present_image(tui.backend_mut())?;
+                self.present_logo(tui.backend_mut())?;
                 tui.backend_mut().flush()?;
             }
 
@@ -1215,6 +1235,8 @@ impl App {
             image.uploaded_frame = None;
             image.placement = None;
         }
+        self.logo_placed = false;
+        self.logo_placement = None;
         self.rebuild_wrap();
         self.ensure_visible();
         self.prepare();
@@ -1267,7 +1289,7 @@ impl App {
             if self.anchor.is_some() {
                 self.clear_selection();
             } else {
-                self.overlay = Some(Overlay::Settings(SettingsState::default()));
+                self.open_settings();
             }
             self.prepare();
             self.dirty = true;
@@ -2714,24 +2736,11 @@ impl App {
                     _ => {}
                 }
             }
-            Overlay::Settings(state) => match key.code {
-                KeyCode::Esc => close = true,
-                KeyCode::Left | KeyCode::BackTab => {
-                    state.tab = (state.tab + 4) % 5;
-                    state.scroll = 0;
+            Overlay::Settings(state) => {
+                if self.settings_key(state, key) {
+                    close = true;
                 }
-                KeyCode::Right | KeyCode::Tab => {
-                    state.tab = (state.tab + 1) % 5;
-                    state.scroll = 0;
-                }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    state.scroll = state.scroll.saturating_sub(1);
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    state.scroll = state.scroll.saturating_add(1);
-                }
-                _ => {}
-            },
+            }
         }
 
         if close {
@@ -2782,6 +2791,275 @@ impl App {
         if state.selected >= state.entries.len() {
             state.selected = state.entries.len().saturating_sub(1);
         }
+    }
+
+    /// Handle a key on the Settings card. Returns true when the card closes.
+    #[allow(clippy::too_many_lines)]
+    fn settings_key(&mut self, state: &mut SettingsState, key: KeyEvent) -> bool {
+        if let Some(id) = state.capture.clone() {
+            if key.code == KeyCode::Esc {
+                state.capture = None;
+                self.set_message("Key capture cancelled");
+                return false;
+            }
+            let chord = commands::Chord::new(key.code, key.modifiers);
+            let text = crate::commands::keymap::format_chord(chord).to_ascii_lowercase();
+            self.config.keys.retain(|_, command| command != &id);
+            self.config.keys.insert(text.clone(), id.clone());
+            self.keymap = self.config.keymap();
+            state.capture = None;
+            self.persist_settings();
+            self.set_message(format!("{id} is now bound to {text}"));
+            return false;
+        }
+
+        match key.code {
+            KeyCode::Esc => return true,
+            KeyCode::Tab => {
+                state.tab = (state.tab + 1) % 5;
+                state.scroll = 0;
+                state.field = 0;
+                return false;
+            }
+            KeyCode::BackTab => {
+                state.tab = (state.tab + 4) % 5;
+                state.scroll = 0;
+                state.field = 0;
+                return false;
+            }
+            _ => {}
+        }
+
+        match state.tab {
+            1 => {
+                match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        state.field = state.field.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        state.field = (state.field + 1).min(1);
+                    }
+                    KeyCode::Left | KeyCode::Char('h') => match state.field {
+                        0 => {
+                            self.config.editor.tab_width =
+                                self.config.editor.tab_width.saturating_sub(1).max(1);
+                            self.rebuild_wrap();
+                            self.ensure_visible();
+                        }
+                        _ => {
+                            self.config.editor.scrolloff =
+                                self.config.editor.scrolloff.saturating_sub(1);
+                        }
+                    },
+                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => match state.field {
+                        0 => {
+                            self.config.editor.tab_width =
+                                (self.config.editor.tab_width + 1).min(16);
+                            self.rebuild_wrap();
+                            self.ensure_visible();
+                        }
+                        _ => {
+                            self.config.editor.scrolloff =
+                                (self.config.editor.scrolloff + 1).min(20);
+                        }
+                    },
+                    _ => {}
+                }
+                self.persist_settings();
+            }
+            2 => {
+                match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        state.field = state.field.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        state.field = (state.field + 1).min(1);
+                    }
+                    KeyCode::Left | KeyCode::Char('h') => match state.field {
+                        0 => {
+                            self.config.build.auto = !self.config.build.auto;
+                            if !self.config.build.auto {
+                                self.build_due = None;
+                            }
+                        }
+                        _ => {
+                            self.config.build.delay_ms =
+                                self.config.build.delay_ms.saturating_sub(50).max(50);
+                        }
+                    },
+                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => match state.field {
+                        0 => {
+                            self.config.build.auto = !self.config.build.auto;
+                            if !self.config.build.auto {
+                                self.build_due = None;
+                            }
+                        }
+                        _ => {
+                            self.config.build.delay_ms =
+                                (self.config.build.delay_ms + 50).min(5000);
+                        }
+                    },
+                    _ => {}
+                }
+                self.persist_settings();
+            }
+            3 => match key.code {
+                KeyCode::Left | KeyCode::Char('h') => self.cycle_theme(false),
+                KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter => self.cycle_theme(true),
+                _ => {}
+            },
+            4 => match key.code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    state.selected = state.selected.saturating_sub(1);
+                    state.scroll = state.scroll.saturating_sub(1);
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    state.selected = (state.selected + 1).min(REGISTRY.len().saturating_sub(1));
+                    state.scroll = state.scroll.saturating_add(1);
+                }
+                KeyCode::PageUp => {
+                    state.selected = state.selected.saturating_sub(8);
+                    state.scroll = state.scroll.saturating_sub(8);
+                }
+                KeyCode::PageDown => {
+                    state.selected = (state.selected + 8).min(REGISTRY.len().saturating_sub(1));
+                    state.scroll = state.scroll.saturating_add(8);
+                }
+                KeyCode::Enter => {
+                    if let Some(spec) = REGISTRY.get(state.selected) {
+                        state.capture = Some(spec.id.to_string());
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        false
+    }
+
+    fn persist_settings(&mut self) {
+        if !self.persist {
+            self.set_message("Settings applied");
+            return;
+        }
+        match self.config.save() {
+            Ok(()) => self.set_message("Settings saved"),
+            Err(error) => self.set_message(format!("Cannot save settings: {error}")),
+        }
+    }
+
+    fn apply_theme(&mut self) {
+        let name = self.config.theme.name.clone();
+        self.theme = theme::by_name(&name);
+        self.syntax = SyntaxCache::new(&name);
+        self.prepare();
+        self.dirty = true;
+    }
+
+    fn cycle_theme(&mut self, forward: bool) {
+        let count = theme::NAMES.len();
+        let current = theme::NAMES
+            .iter()
+            .position(|name| *name == self.config.theme.name)
+            .unwrap_or(0);
+        let next = if forward {
+            (current + 1) % count
+        } else {
+            (current + count - 1) % count
+        };
+        self.config.theme.name = theme::NAMES[next].to_string();
+        self.apply_theme();
+        self.persist_settings();
+    }
+
+    fn open_settings(&mut self) {
+        self.overlay = Some(Overlay::Settings(SettingsState::default()));
+        if self.persist && kitty::available() && self.logo.is_none() && self.logo_rx.is_none() {
+            let (tx, rx) = mpsc::channel();
+            self.logo_rx = Some(rx);
+            self.logo_pending = true;
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::ui::logo::cached());
+            });
+        }
+    }
+
+    fn poll_logo(&mut self) {
+        let Some(rx) = &self.logo_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(logo) => {
+                self.logo = logo;
+                self.logo_pending = false;
+                self.logo_rx = None;
+                self.dirty = true;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.logo_pending = false;
+                self.logo_rx = None;
+            }
+        }
+    }
+
+    /// Place the typeset logo over the About card once it is ready.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn present_logo(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if !kitty::available() {
+            return Ok(());
+        }
+        let Some(rect) = crate::ui::settings::about_logo_rect(self) else {
+            if self.logo_placed {
+                kitty::delete_image(out, LOGO_ID)?;
+                self.logo_placed = false;
+                self.logo_placement = None;
+            }
+            return Ok(());
+        };
+        let Some(logo) = self.logo.clone() else {
+            return Ok(());
+        };
+        let (cell_width, cell_height) = crate::term::cell_size();
+        let cell_width = f32::from(cell_width.max(1));
+        let cell_height = f32::from(cell_height.max(1));
+        let max_columns = f32::from(rect.width.saturating_sub(2).max(1)).min(30.0);
+        let scale = ((max_columns * cell_width) / logo.width as f32)
+            .min((f32::from(rect.height) * cell_height) / logo.height as f32);
+        let columns = ((logo.width as f32 * scale) / cell_width)
+            .round()
+            .clamp(1.0, f32::from(rect.width.max(1)));
+        let rows = ((logo.height as f32 * scale) / cell_height)
+            .round()
+            .clamp(1.0, f32::from(rect.height.max(1)));
+        let placement = ImagePlacement {
+            cells: (columns as u16, rows as u16),
+            at: (
+                rect.x + rect.width.saturating_sub(columns as u16) / 2,
+                rect.y + rect.height.saturating_sub(rows as u16) / 2,
+            ),
+        };
+        if self.logo_placement == Some(placement) {
+            return Ok(());
+        }
+        if !self.logo_placed {
+            kitty::delete_image(out, LOGO_ID)?;
+            kitty::upload_rgba(out, LOGO_ID, logo.width, logo.height, &logo.rgba)?;
+            self.logo_placed = true;
+        }
+        kitty::place(
+            out,
+            LOGO_ID,
+            (0, 0, logo.width, logo.height),
+            placement.cells,
+            placement.at,
+        )?;
+        self.logo_placement = Some(placement);
+        out.flush()
     }
 
     fn open_help(&mut self) {
@@ -4465,13 +4743,54 @@ mod tests {
         app.focus = Focus::Editor;
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.overlay, Some(Overlay::Settings(_))));
-        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert!(matches!(
             app.overlay,
             Some(Overlay::Settings(SettingsState { tab: 1, .. }))
         ));
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn settings_change_values_and_cycle_themes() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.focus = Focus::Editor;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Editor: tab width follows the arrows.
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let before = app.config.editor.tab_width;
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.config.editor.tab_width, before + 1);
+
+        // Appearance: the third tab after Editor, then Right cycles frost.
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let before = app.config.theme.name.clone();
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_ne!(app.config.theme.name, before);
+        assert_ne!(app.theme.bg, crate::ui::theme::by_name(&before).bg);
+    }
+
+    #[test]
+    fn the_keys_tab_captures_a_chord() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.focus = Focus::Editor;
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        for _ in 0..4 {
+            app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        }
+        let Some(Overlay::Settings(state)) = &app.overlay else {
+            panic!("settings should be open");
+        };
+        assert_eq!(state.tab, 4);
+        let command = REGISTRY[state.selected].id.to_string();
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.handle_key(ctrl('k'));
+        assert_eq!(app.config.keys.get("ctrl+k"), Some(&command));
     }
 
     #[test]

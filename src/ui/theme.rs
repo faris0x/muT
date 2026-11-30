@@ -21,14 +21,17 @@ pub struct Theme {
     pub stale: Color,
 }
 
+pub const NAMES: [&str; 4] = ["frost", "ember", "paper", "monochrome"];
+
 pub fn exists(name: &str) -> bool {
-    matches!(name, "frost" | "ember" | "paper")
+    NAMES.contains(&name)
 }
 
 pub fn by_name(name: &str) -> Theme {
     match name {
         "ember" => ember(),
         "paper" => paper(),
+        "monochrome" => monochrome(),
         _ => frost(),
     }
 }
@@ -84,13 +87,30 @@ pub fn paper() -> Theme {
     }
 }
 
+/// Greyscale, for e-ink terminals and screenshots.
+pub fn monochrome() -> Theme {
+    Theme {
+        bg: Color::Rgb(14, 14, 14),
+        fg: Color::Rgb(222, 222, 222),
+        dim: Color::Rgb(140, 140, 140),
+        accent: Color::Rgb(245, 245, 245),
+        border: Color::Rgb(70, 70, 70),
+        cursor_line_bg: Color::Rgb(26, 26, 26),
+        selection_bg: Color::Rgb(62, 62, 62),
+        ok: Color::Rgb(190, 190, 190),
+        warn: Color::Rgb(165, 165, 165),
+        err: Color::Rgb(248, 248, 248),
+        stale: Color::Rgb(128, 128, 128),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_named_theme_exists() {
-        for name in ["frost", "ember", "paper"] {
+        for name in NAMES {
             assert!(exists(name));
             let theme = by_name(name);
             assert_ne!(theme.bg, theme.fg);

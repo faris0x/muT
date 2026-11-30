@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Start the TUI in a pty, quit with Ctrl+Q, and check that the alternate screen
 # was restored. This is the part of phase 0 that a unit test cannot cover.
 set -euo pipefail

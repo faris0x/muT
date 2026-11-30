@@ -1,7 +1,7 @@
 .\" Man page for mut
 .\" Auto-generated. Send corrections to the maintainer.
 
-.TH MUT 1 "2026-11-30" "2.0.0-alpha.16" "User Commands"
+.TH MUT 1 "2026-11-30" "2.0.0-alpha.17" "User Commands"
 
 .SH NAME
 mut \- a terminal LaTeX studio (μT)
@@ -30,8 +30,14 @@ files come from Shelf, so the first build fetches what it needs and later
 builds work offline.
 .PP
 The Files tab opens images as well as text. PNG, JPEG, GIF, WebP, BMP and TIFF
-are shown in the editor pane through the Kitty graphics protocol. While an
-image is shown, the inspector keeps focus; open a text file to edit again.
+are shown in the editor pane through the Kitty graphics protocol, and GIFs
+animate. While an image is shown, the inspector keeps focus; open a text file
+to edit again.
+.PP
+Esc in the editor opens Settings. The About tab shows the version, credit and
+licence; Editor, Build and Appearance change live values; Keys rebinds a
+command by pressing Enter and then a chord. Settings are written to the user
+config only, never to a project file.
 
 .SH OPTIONS
 .TP
@@ -106,6 +112,8 @@ Defaults:
 .IP
 [theme]
 name = "frost"
+.PP
+Themes: frost, ember, paper and monochrome.
 .IP
 [editor]
 tab_width = 4
@@ -133,6 +141,12 @@ Diagnostics from the running editor
 .TP
 .B MUT_LOG
 Log filter, for example \fBdebug\fR.
+
+.SH LICENSE
+μT and the embedded PhiTeX engine are licensed under the GNU Affero General
+Public License, version 3 only (AGPL-3.0-only). The full text ships as
+\fILICENSE\fR and is available from the command palette under
+\fIExtra: License\fR.
 
 .SH AUTHORS
 Written by the μT contributors.
