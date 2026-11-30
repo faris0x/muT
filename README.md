@@ -17,7 +17,8 @@ Preview tab shows the page, rendered with hayro and placed through the Kitty
 graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
 so a page turn takes about five milliseconds once the neighbouring pages are
 warm. A click in the preview jumps to the source line with SyncTeX. The frame
-title is ordinary terminal text.
+title is ordinary terminal text. Fit-page and zoomed views are rasterized at
+screen density, so a page stays as legible zoomed in as it is when fitted.
 
 A project is a directory with a `mutproject.toml`, and it is checked against a
 fixed layout. See `docs/project-spec.md`.
@@ -58,6 +59,7 @@ card once per session and keeps working either way.
 | `n` / `p` | Next / previous page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
 | `i` | Invert the page (preview) |
+| `Shift+Left` / `Shift+Right` | Widen / narrow the right pane (inspector focus) |
 | Click in the preview | Jump to the source line |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |

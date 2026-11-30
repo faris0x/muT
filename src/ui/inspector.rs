@@ -83,10 +83,12 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     }
 
     let hint = match app.inspector.tab {
-        InspectorTab::Problems | InspectorTab::Outline => " j/k select  Enter jump  Esc editor",
-        InspectorTab::Log => " j/k scroll  Esc editor",
-        InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  i invert  Esc",
-        InspectorTab::Files => " Enter open  r root  f filter  Esc editor",
+        InspectorTab::Problems | InspectorTab::Outline => {
+            " j/k select  Enter jump  Shift+←/→ split  Esc editor"
+        }
+        InspectorTab::Log => " j/k scroll  Shift+←/→ split  Esc editor",
+        InspectorTab::Preview => " +/- zoom  n/p page  arrows pan  Shift+←/→ split  i invert",
+        InspectorTab::Files => " Enter open  r root  f filter  Shift+←/→ split  Esc",
         InspectorTab::Git => " Enter diff  s stage  u unstage  c commit  l log  b blame  r refresh",
     };
     frame.render_widget(

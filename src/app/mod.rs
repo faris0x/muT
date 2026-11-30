@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -105,6 +105,8 @@ pub struct Inspector {
     pub outline_selected: usize,
     pub git_selected: usize,
     pub log_scroll: usize,
+    /// Fraction of the window width taken by the inspector.
+    pub split: f32,
 }
 
 impl Default for Inspector {
@@ -116,6 +118,7 @@ impl Default for Inspector {
             outline_selected: 0,
             git_selected: 0,
             log_scroll: 0,
+            split: 0.38,
         }
     }
 }
@@ -123,22 +126,26 @@ impl Default for Inspector {
 /// Two image ids alternate so a new page can be placed above the old one
 /// before the old one is removed.
 const PREVIEW_IDS: [u32; 2] = [100, 102];
-const PREVIEW_DPI: u32 = 600;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
 /// The fit-page upload is rendered at this multiple of the pane's pixel width.
 /// One means one source pixel per device pixel: Kitty does not resample the
 /// text, and thin strokes keep their weight instead of turning grey.
 const PROXY_OVERSAMPLE: u32 = 1;
+/// The widest raster a zoomed crop may ask for. Beyond this the crop is
+/// upscaled, which keeps the soft look instead of turning into a 600 dpi
+/// image the moment the zoom leaves 1.0.
+const MAX_CROP_WIDTH: u32 = 4096;
 
 /// What resolution a raster request asks for.
 ///
-/// `Width` is a display-sized proxy used at fit-page. `Full` is the 600 dpi
-/// page, used only when the crop is zoomed and detail matters.
+/// Both variants render at display density: one source pixel per device
+/// pixel. `Width` is fit-page, `Crop` is a zoomed page rendered at the crop's
+/// on-screen width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RasterScale {
-    Full,
     Width(u32),
+    Crop(u32),
 }
 
 pub struct PreviewImage {
@@ -378,8 +385,8 @@ pub struct App {
 impl App {
     pub fn new(target: Option<PathBuf>) -> Self {
         let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
-        let restore = target.is_none();
-        Self::with_session(target, width, height, Config::load(), restore, true)
+        let target = target.or_else(|| std::env::current_dir().ok());
+        Self::with_session(target, width, height, Config::load(), true, true)
     }
 
     pub fn with_size(target: Option<PathBuf>, width: u16, height: u16) -> Self {
@@ -525,8 +532,8 @@ impl App {
     }
 
     fn restore_workspace(&mut self, target: Option<&std::path::Path>, restore: bool) {
-        let saved = if restore && target.is_none() {
-            session::load()
+        let saved = if restore {
+            target.and_then(|target| session::load(&session_key(target)))
         } else {
             None
         };
@@ -534,8 +541,12 @@ impl App {
         let mut cursor = self.cursor;
 
         if let Some(saved) = &saved {
+            let restore_active = target.is_none_or(std::path::Path::is_dir);
             if let Some(active) = &saved.active {
-                if active.is_file() && Some(active.as_path()) != active_path.as_deref() {
+                if restore_active
+                    && active.is_file()
+                    && Some(active.as_path()) != active_path.as_deref()
+                {
                     if let Ok(buffer) = Buffer::load(active) {
                         self.buffer = buffer;
                         self.history = History::new();
@@ -686,6 +697,23 @@ impl App {
         if !self.persist {
             return;
         }
+        let Some(project) = self
+            .project
+            .as_ref()
+            .map(|project| project.root.clone())
+            .or_else(|| {
+                (!self.workspace.root().as_os_str().is_empty())
+                    .then(|| self.workspace.root().to_path_buf())
+            })
+            .or_else(|| {
+                self.buffer
+                    .path()
+                    .and_then(std::path::Path::parent)
+                    .map(Path::to_path_buf)
+            })
+        else {
+            return;
+        };
         let active = self.buffer.path().map(PathBuf::from);
         let mut cursors = Vec::new();
         if let Some(path) = &active {
@@ -705,6 +733,7 @@ impl App {
             }
         }
         let session = Session {
+            project: Some(project.clone()),
             root_file: self.workspace.root_file().map(PathBuf::from),
             active,
             open: self
@@ -715,7 +744,7 @@ impl App {
             cursors,
             expanded: self.workspace.expanded().cloned().collect(),
         };
-        if let Err(error) = session::save(&session) {
+        if let Err(error) = session::save(&project, &session) {
             self.set_message(format!("Session not saved: {error}"));
         }
     }
@@ -1866,6 +1895,12 @@ impl App {
             self.focus = Focus::Editor;
             return true;
         }
+        if key.modifiers == KeyModifiers::SHIFT
+            && matches!(key.code, KeyCode::Left | KeyCode::Right)
+        {
+            self.resize_inspector(key.code == KeyCode::Left);
+            return true;
+        }
         // Modified chords belong to the global keymap, even when the inspector
         // has focus. Otherwise Ctrl+P would be read as a page turn.
         if key
@@ -1888,10 +1923,18 @@ impl App {
                 KeyCode::Char('n') | KeyCode::PageDown => self.preview_page(true),
                 KeyCode::Char('p') | KeyCode::PageUp => self.preview_page(false),
                 KeyCode::Char('i') => self.preview_invert(),
-                KeyCode::Left => self.preview_pan(-0.08, 0.0),
-                KeyCode::Right => self.preview_pan(0.08, 0.0),
-                KeyCode::Down => self.preview_pan(0.0, 0.08),
-                KeyCode::Up => self.preview_pan(0.0, -0.08),
+                KeyCode::Left if key.modifiers == KeyModifiers::NONE => {
+                    self.preview_pan(-0.08, 0.0);
+                }
+                KeyCode::Right if key.modifiers == KeyModifiers::NONE => {
+                    self.preview_pan(0.08, 0.0);
+                }
+                KeyCode::Down if key.modifiers == KeyModifiers::NONE => {
+                    self.preview_pan(0.0, 0.08);
+                }
+                KeyCode::Up if key.modifiers == KeyModifiers::NONE => {
+                    self.preview_pan(0.0, -0.08);
+                }
                 _ => return false,
             }
             return true;
@@ -1972,22 +2015,25 @@ impl App {
     fn preview_zoom(&mut self, factor: f32) {
         self.preview.zoom = (self.preview.zoom * factor).clamp(1.0, 8.0);
         self.preview_placement = None;
-        if self.preview.zoom > 1.0 && !self.has_full_image() {
-            self.request_full();
+        if self.preview.zoom <= 1.0 {
+            self.request_preview();
+        } else if !self.has_crop_image() {
+            self.request_crop();
         }
     }
 
-    fn has_full_image(&self) -> bool {
+    fn has_crop_image(&self) -> bool {
         self.preview
             .image
             .as_ref()
-            .is_some_and(|image| image.scale == RasterScale::Full)
+            .is_some_and(|image| image.scale == RasterScale::Crop(self.crop_width()))
     }
 
     fn preview_reset(&mut self) {
         self.preview.zoom = 1.0;
         self.preview.pan = (0.5, 0.0);
         self.preview_placement = None;
+        self.request_view();
     }
 
     fn preview_invert(&mut self) {
@@ -2017,14 +2063,14 @@ impl App {
         self.preview.pan.0 = (self.preview.pan.0 + dx).clamp(0.0, 1.0);
         self.preview.pan.1 = (self.preview.pan.1 + dy).clamp(0.0, 1.0);
         self.preview_placement = None;
-        if !self.has_full_image() {
-            self.request_full();
+        if !self.has_crop_image() {
+            self.request_crop();
         }
     }
 
     fn request_view(&mut self) {
         if self.preview.zoom > 1.0 {
-            self.request_full();
+            self.request_crop();
         } else {
             self.request_preview();
         }
@@ -2037,10 +2083,11 @@ impl App {
         self.prefetch_preview();
     }
 
-    /// Request the 600 dpi page for a zoomed crop. Only one page is kept at
-    /// this size, since the user is looking at it.
-    fn request_full(&mut self) {
-        self.request_scale(RasterScale::Full);
+    /// Request the display-sized crop used when the page is zoomed. The crop
+    /// is rendered at the size it occupies on screen, so it keeps the same
+    /// sharpness as fit-page instead of jumping to 600 dpi.
+    fn request_crop(&mut self) {
+        self.request_scale(RasterScale::Crop(self.crop_width()));
     }
 
     fn request_scale(&mut self, scale: RasterScale) {
@@ -2074,6 +2121,19 @@ impl App {
         let (cell_width, _) = crate::term::cell_size();
         let display = u32::from(rect.width.max(1)) * u32::from(cell_width.max(1));
         (display * PROXY_OVERSAMPLE).clamp(200, 2800)
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn crop_width(&self) -> u32 {
+        let base = self.proxy_width();
+        let wanted = (f32::from(u16::try_from(base).unwrap_or(u16::MAX))
+            * self.preview.zoom.max(1.0))
+        .round() as u32;
+        wanted.clamp(base, MAX_CROP_WIDTH.max(base))
     }
 
     /// Warm the raster cache for the pages on either side of the current one.
@@ -2992,13 +3052,41 @@ impl App {
         self.ensure_visible();
     }
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn inspector_width(&self) -> u16 {
         if !self.inspector.open {
             return 0;
         }
-        let max = self.width.saturating_sub(40);
-        let desired = (self.width * 38 / 100).max(36);
-        desired.min(max).min(90)
+        let width = u32::from(self.width.max(1));
+        let min = (width / 8).max(1);
+        let max = (width * 7 / 8).max(min);
+        let desired = (f32::from(self.width.max(1)) * self.inspector.split).round() as u32;
+        u16::try_from(desired.clamp(min, max)).unwrap_or(u16::MAX)
+    }
+
+    /// Shift+Left widens the inspector, Shift+Right narrows it. The split
+    /// stays inside one eighth and seven eighths of the window.
+    fn resize_inspector(&mut self, wider: bool) {
+        let step = 4.0 / f32::from(self.width.max(1));
+        let split = if wider {
+            self.inspector.split + step
+        } else {
+            self.inspector.split - step
+        };
+        self.inspector.split = split.clamp(0.125, 0.875);
+        self.preview_placement = None;
+        self.preview_uploaded = None;
+        self.preview_active = 0;
+        self.preview_reset = true;
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.request_view();
+        self.prepare();
+        self.dirty = true;
     }
 
     pub fn text_width(&self) -> usize {
@@ -3097,7 +3185,7 @@ fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<Buil
 fn rasterize(
     request: &RasterRequest,
     proxies: &mut Vec<(u64, usize, u32, bool, pdf::RenderedPage)>,
-    full: &mut Option<(u64, usize, bool, pdf::RenderedPage)>,
+    full: &mut Option<(u64, usize, u32, bool, pdf::RenderedPage)>,
 ) -> Result<pdf::RenderedPage, String> {
     let rendered = match request.scale {
         RasterScale::Width(width) => {
@@ -3137,20 +3225,29 @@ fn rasterize(
                 rendered
             }
         }
-        RasterScale::Full => {
-            if let Some((_, _, _, page)) = full.as_ref().filter(|entry| {
-                entry.0 == request.hash && entry.1 == request.page && entry.2 == request.night
+        RasterScale::Crop(width) => {
+            if let Some((_, _, _, _, page)) = full.as_ref().filter(|entry| {
+                entry.0 == request.hash
+                    && entry.1 == request.page
+                    && entry.2 == width
+                    && entry.3 == request.night
             }) {
                 Ok(page.clone())
             } else {
-                let rendered = pdf::render_page(
+                let rendered = pdf::render_page_at_width(
                     request.pdf.clone(),
                     request.page,
-                    PREVIEW_DPI,
+                    width,
                     request.night,
                 );
                 if let Ok(ref page) = rendered {
-                    *full = Some((request.hash, request.page, request.night, page.clone()));
+                    *full = Some((
+                        request.hash,
+                        request.page,
+                        width,
+                        request.night,
+                        page.clone(),
+                    ));
                 }
                 rendered
             }
@@ -3169,8 +3266,8 @@ fn spawn_raster_worker() -> (
     let (raster_result_tx, raster_rx) = mpsc::channel::<RasterResult>();
     // Display-sized pages: (hash, page, width, night, image).
     let mut proxies: Vec<(u64, usize, u32, bool, pdf::RenderedPage)> = Vec::new();
-    // The one 600 dpi page a zoomed crop needs.
-    let mut full: Option<(u64, usize, bool, pdf::RenderedPage)> = None;
+    // The one zoomed page a crop needs, at its display width.
+    let mut full: Option<(u64, usize, u32, bool, pdf::RenderedPage)> = None;
     let mut focus: Option<(u64, usize)> = None;
     std::thread::Builder::new()
         .name("mut-raster".to_string())
@@ -3339,6 +3436,15 @@ fn project_root_for(path: &std::path::Path) -> Option<PathBuf> {
         current = directory.parent();
     }
     None
+}
+
+/// Where a session belongs: the project root, the directory itself, or the
+/// parent of a file.
+fn session_key(target: &std::path::Path) -> PathBuf {
+    project_root_for(target)
+        .or_else(|| target.is_dir().then(|| target.to_path_buf()))
+        .or_else(|| target.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Project issues enter Problems as ordinary entries, carrying their file.
@@ -3943,6 +4049,56 @@ mod tests {
     }
 
     #[test]
+    fn shift_arrows_resize_the_inspector_within_the_bounds() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.inspector.open = true;
+        app.focus = Focus::Inspector;
+        app.inspector.tab = InspectorTab::Problems;
+        let before = app.inspector_width();
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(app.inspector_width() > before);
+        for _ in 0..40 {
+            app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        }
+        assert_eq!(u32::from(app.inspector_width()), 120 * 7 / 8);
+        for _ in 0..40 {
+            app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        }
+        assert_eq!(u32::from(app.inspector_width()), 120 / 8);
+    }
+
+    #[test]
+    fn shift_vertical_arrows_do_not_pan_the_preview() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.inspector.open = true;
+        app.inspector.tab = InspectorTab::Preview;
+        app.focus = Focus::Inspector;
+        app.preview.zoom = 2.0;
+        app.preview.pan = (0.5, 0.5);
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+        assert_eq!(app.preview.pan, (0.5, 0.5));
+        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_ne!(app.preview.pan, (0.5, 0.5));
+    }
+
+    #[test]
+    fn a_zoomed_preview_asks_for_a_display_sized_crop() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.inspector.open = true;
+        let base = app.proxy_width();
+        app.preview.zoom = 2.0;
+        let crop = app.crop_width();
+        assert!(crop >= base);
+        assert!(crop <= MAX_CROP_WIDTH);
+        app.preview.zoom = 8.0;
+        assert!(app.crop_width() <= MAX_CROP_WIDTH);
+    }
+
+    #[test]
     fn preview_geometry_fits_the_page_and_crops_when_zoomed() {
         let mut app = App::with_size(None, 120, 40);
         let image = PreviewImage {
@@ -3952,7 +4108,7 @@ mod tests {
             page_width: 595.0,
             page_height: 842.0,
             page: 0,
-            scale: RasterScale::Full,
+            scale: RasterScale::Crop(800),
             night: false,
         };
         app.preview.image = Some(Arc::new(image));

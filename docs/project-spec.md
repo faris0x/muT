@@ -136,7 +136,7 @@ The root `.gitignore` must ignore these. Coverage is tested with
 - `mut init [path] [--no-git] [--name NAME] [--email EMAIL]`: scaffold the
   files, run `git init -b main`, and commit `Initial project`. Never
   overwrites. Missing identity prompts on a TTY and otherwise fails.
-- `mut [path]`: open the editor.
+- `mut [path]`: open the editor at a path, or at the current directory.
 
 ## Without Git
 

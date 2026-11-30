@@ -151,7 +151,7 @@ pub fn print_help() {
     println!("A terminal LaTeX studio.");
     println!();
     println!("Commands:");
-    println!("  (none)          open the editor");
+    println!("  (none)          open the editor in the current directory");
     println!("  path            open the editor at a file or project directory");
     println!("  check [path]    validate the project layout; needs Git");
     println!("  build [entry]   build an entrypoint into build/<stem>.pdf");
