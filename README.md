@@ -63,10 +63,9 @@ while a dirty one keeps its text.
 When the workspace is inside a git repository, the branch and ahead/behind
 counts sit in the status line, the Files tree carries change markers, and the
 editor gutter marks added and changed lines after a save. The Git tab lists
-changes. The two-letter code is index then worktree, so `M.` is staged and
-`.M` is only in the working tree. Enter shows a diff, `s` stages, `u`
-unstages, `c` opens a commit card, `l` shows the selected file's log and `b`
-shows blame. Every git call runs on a worker thread.
+changes; Enter shows a diff, `s` stages, `u` unstages, `c` opens a commit
+prompt, `l` shows the log and `b` shows blame. Every git call runs on a worker
+thread.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

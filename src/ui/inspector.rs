@@ -346,17 +346,7 @@ fn render_git(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     if status.files.is_empty() {
         head.push_str(" clean");
     } else {
-        let staged = status
-            .files
-            .iter()
-            .filter(|file| file.index != '.' && file.index != '?')
-            .count();
-        let worktree = status
-            .files
-            .iter()
-            .filter(|file| file.worktree != '.' && file.worktree != '?')
-            .count();
-        let _ = write!(head, " {staged} staged  {worktree} worktree");
+        let _ = write!(head, " {} changed", status.files.len());
     }
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -380,16 +370,15 @@ fn render_git(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         } else {
             theme.bg
         };
-        let code = format!("{}{}", file.index, file.worktree);
-        let colour = if file.worktree != '.' {
-            theme.warn
-        } else if file.index != '.' {
-            theme.ok
-        } else {
-            theme.dim
+        let marker = file.marker();
+        let colour = match marker {
+            '?' => theme.warn,
+            'D' | 'U' => theme.err,
+            'A' => theme.ok,
+            _ => theme.accent,
         };
         let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
-        let text = format!(" {code} {}", relative.display());
+        let text = format!(" {marker} {}", relative.display());
         let text: String = text.chars().take(width).collect();
         lines.push(Line::from(Span::styled(
             text,

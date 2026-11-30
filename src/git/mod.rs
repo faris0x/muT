@@ -112,16 +112,9 @@ impl Repo {
         }
     }
 
-    pub fn log(&self, path: Option<&Path>, limit: usize) -> Result<Vec<String>, String> {
+    pub fn log(&self, limit: usize) -> Result<Vec<String>, String> {
         let count = format!("-n{limit}");
-        let mut args: Vec<&str> = vec!["log", "--oneline", "--no-color", &count];
-        let file_path: String;
-        if let Some(path) = path {
-            file_path = relative(&self.root, path);
-            args.push("--");
-            args.push(&file_path);
-        }
-        let output = self.git(args)?;
+        let output = self.git(["log", "--oneline", "--no-color", &count])?;
         Ok(output.lines().map(str::to_string).collect())
     }
 
