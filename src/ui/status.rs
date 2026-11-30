@@ -40,10 +40,11 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
 fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let base = Style::default().bg(theme.border);
-    let mut spans = vec![Span::styled(
-        format!(" {} ", app.buffer.display_name()),
-        base.fg(theme.fg),
-    )];
+    let name = app.image.as_ref().map_or_else(
+        || app.buffer.display_name().clone(),
+        |image| image.name.clone(),
+    );
+    let mut spans = vec![Span::styled(format!(" {name} "), base.fg(theme.fg))];
 
     if let Some(git) = &app.git_status {
         spans.push(Span::styled(

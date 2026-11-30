@@ -126,6 +126,8 @@ impl Default for Inspector {
 /// Two image ids alternate so a new page can be placed above the old one
 /// before the old one is removed.
 const PREVIEW_IDS: [u32; 2] = [100, 102];
+/// The editor's image viewer owns this graphics id.
+const IMAGE_ID: u32 = 104;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
 /// The fit-page upload is rendered at this multiple of the pane's pixel width.
@@ -157,6 +159,24 @@ pub struct PreviewImage {
     pub page: usize,
     pub scale: RasterScale,
     pub night: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ImagePlacement {
+    cells: (u16, u16),
+    at: (u16, u16),
+}
+
+/// An image opened in the editor pane. JPEG, GIF and the rest are decoded
+/// here; Kitty only receives raw RGBA or PNG.
+pub struct ImageView {
+    pub path: PathBuf,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    rgba: Arc<Vec<u8>>,
+    uploaded: bool,
+    placement: Option<ImagePlacement>,
 }
 
 pub struct Preview {
@@ -347,6 +367,7 @@ pub struct App {
     setup_rx: Option<Receiver<Result<(), String>>>,
     pub build_log: Vec<String>,
     pub preview: Preview,
+    pub image: Option<ImageView>,
     pub synctex: Option<crate::tex::synctex::SyncTex>,
     pub workspace: Workspace,
     pub outline: Vec<OutlineItem>,
@@ -367,6 +388,8 @@ pub struct App {
     preview_uploaded: Option<PreviewUpload>,
     preview_active: usize,
     preview_reset: bool,
+    preview_due: Option<Instant>,
+    image_reset: bool,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
     git_tx: Option<Sender<GitRequest>>,
@@ -410,36 +433,41 @@ impl App {
         let mut buffer = Buffer::new();
         let mut message = None;
         let target_path = target.clone();
+        let mut image_target = None;
 
         if let Some(path) = target {
-            let file = if path.is_dir() {
-                project_root_for(&path)
-                    .and_then(|root| {
-                        crate::project::load_manifest(&root)
-                            .ok()
-                            .map(|manifest| root.join(manifest.default))
-                    })
-                    .filter(|entry| entry.is_file())
-                    .or_else(|| Workspace::discover(&path).root_file().map(PathBuf::from))
+            if path.is_file() && is_image(&path) {
+                image_target = Some(path);
             } else {
-                Some(path)
-            };
-            match file {
-                Some(file) => match Buffer::load(&file) {
-                    Ok(loaded) => buffer = loaded,
-                    Err(error) => {
+                let file = if path.is_dir() {
+                    project_root_for(&path)
+                        .and_then(|root| {
+                            crate::project::load_manifest(&root)
+                                .ok()
+                                .map(|manifest| root.join(manifest.default))
+                        })
+                        .filter(|entry| entry.is_file())
+                        .or_else(|| Workspace::discover(&path).root_file().map(PathBuf::from))
+                } else {
+                    Some(path)
+                };
+                match file {
+                    Some(file) => match Buffer::load(&file) {
+                        Ok(loaded) => buffer = loaded,
+                        Err(error) => {
+                            message = Some((
+                                format!("Cannot open {}: {error}", file.display()),
+                                Instant::now() + MESSAGE_TIME,
+                            ));
+                            tracing::warn!(%error, path = %file.display(), "open failed");
+                        }
+                    },
+                    None => {
                         message = Some((
-                            format!("Cannot open {}: {error}", file.display()),
+                            "No LaTeX root found in that directory".to_string(),
                             Instant::now() + MESSAGE_TIME,
                         ));
-                        tracing::warn!(%error, path = %file.display(), "open failed");
                     }
-                },
-                None => {
-                    message = Some((
-                        "No LaTeX root found in that directory".to_string(),
-                        Instant::now() + MESSAGE_TIME,
-                    ));
                 }
             }
         }
@@ -482,6 +510,7 @@ impl App {
             setup_rx: None,
             build_log: Vec::new(),
             preview: Preview::default(),
+            image: None,
             synctex: None,
             workspace: Workspace::default(),
             outline: Vec::new(),
@@ -502,6 +531,8 @@ impl App {
             preview_uploaded: None,
             preview_active: 0,
             preview_reset: false,
+            preview_due: None,
+            image_reset: false,
             build_tx: Some(request_tx),
             build_rx: report_rx,
             git_tx: Some(git_tx),
@@ -519,6 +550,9 @@ impl App {
         app.history.mark_saved();
         app.rebuild_wrap();
         app.prepare();
+        if let Some(path) = &image_target {
+            app.open_image(path);
+        }
         app.restore_workspace(target_path.as_deref(), restore);
         app
     }
@@ -578,7 +612,10 @@ impl App {
 
         self.cursor = cursor;
         let active_path = self.buffer.path().map(PathBuf::from);
-        let mut workspace = match &active_path {
+        let workspace_path = active_path
+            .clone()
+            .or_else(|| self.image.as_ref().map(|image| image.path.clone()));
+        let mut workspace = match &workspace_path {
             Some(path) => project_root_for(path)
                 .and_then(|root| {
                     crate::project::load_manifest(&root)
@@ -643,7 +680,72 @@ impl App {
         self.dirty = true;
     }
 
+    /// Decode an image and show it in the editor pane. The inspector keeps
+    /// focus: there is no text to edit until a text file is opened again.
+    fn open_image(&mut self, path: &Path) -> bool {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.set_message(format!("Cannot read {}: {error}", path.display()));
+                return false;
+            }
+        };
+        let decoded = match image::load_from_memory(&bytes) {
+            Ok(image) => image,
+            Err(error) => {
+                self.set_message(format!("Cannot decode {}: {error}", path.display()));
+                return false;
+            }
+        };
+        // A huge screenshot should not become a 300 MB pixel buffer.
+        let decoded = if u64::from(decoded.width()) * u64::from(decoded.height()) > 40_000_000 {
+            decoded.resize(4096, 4096, image::imageops::FilterType::Triangle)
+        } else {
+            decoded
+        };
+        let rgba = decoded.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("image")
+            .to_string();
+
+        if self.buffer.path().is_some() {
+            let document = self.stash_active();
+            self.buffers.push(document);
+        }
+        self.buffer = Buffer::new();
+        self.history = History::new();
+        self.cursor = Cursor::new();
+        self.scroll = 0;
+        self.anchor = None;
+        self.goal = None;
+        self.rebuild_wrap();
+        self.image = Some(ImageView {
+            path: path.to_path_buf(),
+            name,
+            width,
+            height,
+            rgba: Arc::new(rgba.into_raw()),
+            uploaded: false,
+            placement: None,
+        });
+        self.focus = Focus::Inspector;
+        self.set_message("Image view: open a text file to edit");
+        self.dirty = true;
+        true
+    }
+
     fn open_document(&mut self, path: &std::path::Path, line: Option<usize>) {
+        if is_image(path) {
+            self.open_image(path);
+            return;
+        }
+        if self.image.take().is_some() {
+            self.image_reset = true;
+            self.focus = Focus::Editor;
+        }
         if self.buffer.path() == Some(path) {
             if let Some(line) = line {
                 self.cursor.line = line.min(self.buffer.line_count().saturating_sub(1));
@@ -1037,6 +1139,7 @@ impl App {
             self.poll_setup();
             self.tick_project();
             self.tick_build();
+            self.tick_preview();
             self.poll_preview();
             self.poll_git();
             if self.last_disk_check.elapsed() > Duration::from_millis(600) {
@@ -1047,6 +1150,7 @@ impl App {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
                 self.present_preview(tui.backend_mut())?;
+                self.present_image(tui.backend_mut())?;
                 tui.backend_mut().flush()?;
             }
 
@@ -1083,6 +1187,10 @@ impl App {
         self.preview_uploaded = None;
         self.preview_active = 0;
         self.preview_reset = true;
+        if let Some(image) = &mut self.image {
+            image.uploaded = false;
+            image.placement = None;
+        }
         self.rebuild_wrap();
         self.ensure_visible();
         self.prepare();
@@ -1095,6 +1203,10 @@ impl App {
             self.prepare();
             self.dirty = true;
             return;
+        }
+
+        if self.image.is_some() && self.focus == Focus::Editor {
+            self.focus = Focus::Inspector;
         }
 
         if self.overlay.is_some() {
@@ -1279,6 +1391,10 @@ impl App {
     }
 
     fn focus_editor(&mut self) {
+        if self.image.is_some() {
+            self.set_message("Open a text file to edit");
+            return;
+        }
         self.focus = Focus::Editor;
     }
 
@@ -1772,6 +1888,13 @@ impl App {
         });
     }
 
+    fn tick_preview(&mut self) {
+        if self.preview_due.is_some_and(|due| Instant::now() >= due) {
+            self.preview_due = None;
+            self.request_view();
+        }
+    }
+
     fn tick_project(&mut self) {
         if self.project_due.is_some_and(|due| Instant::now() >= due) {
             self.project_due = None;
@@ -1892,6 +2015,9 @@ impl App {
             return false;
         }
         if key.code == KeyCode::Esc {
+            if self.image.is_some() {
+                return true;
+            }
             self.focus = Focus::Editor;
             return true;
         }
@@ -2292,6 +2418,48 @@ impl App {
         )?;
         out.flush()?;
         Ok(())
+    }
+
+    /// Place the editor image after the frame is drawn. The bytes are uploaded
+    /// once; resizing only moves the placement.
+    fn present_image(&mut self, out: &mut impl Write) -> std::io::Result<()> {
+        if !kitty::available() {
+            return Ok(());
+        }
+        if self.image.is_none() {
+            if self.image_reset {
+                kitty::delete_image(out, IMAGE_ID)?;
+                self.image_reset = false;
+            }
+            return Ok(());
+        }
+        let rect = crate::ui::editor_rect(self);
+        if rect.width < 2 || rect.height < 2 {
+            return Ok(());
+        }
+        let Some(image) = self.image.as_mut() else {
+            return Ok(());
+        };
+        let Some(placement) = image_geometry(image, rect) else {
+            return Ok(());
+        };
+        if image.placement == Some(placement) {
+            return Ok(());
+        }
+        if !image.uploaded {
+            kitty::delete_image(out, IMAGE_ID)?;
+            kitty::upload_rgba(out, IMAGE_ID, image.width, image.height, &image.rgba)?;
+            image.uploaded = true;
+        }
+        kitty::place(
+            out,
+            IMAGE_ID,
+            (0, 0, image.width, image.height),
+            placement.cells,
+            placement.at,
+        )?;
+        image.placement = Some(placement);
+        out.flush()
     }
 
     #[allow(
@@ -3080,11 +3248,13 @@ impl App {
         self.inspector.split = split.clamp(0.125, 0.875);
         self.preview_placement = None;
         self.preview_uploaded = None;
-        self.preview_active = 0;
-        self.preview_reset = true;
+        if let Some(image) = &mut self.image {
+            image.placement = None;
+        }
+        // Re-raster only after the split has been still for half a second.
+        self.preview_due = Some(Instant::now() + Duration::from_millis(500));
         self.rebuild_wrap();
         self.ensure_visible();
-        self.request_view();
         self.prepare();
         self.dirty = true;
     }
@@ -3461,6 +3631,50 @@ fn issue_to_problem(issue: &crate::project::Issue) -> Problem {
         message: format!("{}: {}", issue.rule, issue.message),
         path: issue.path.clone(),
     }
+}
+
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"];
+
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn image_geometry(image: &ImageView, rect: ratatui::layout::Rect) -> Option<ImagePlacement> {
+    let (cell_width, cell_height) = crate::term::cell_size();
+    let cell_width = f32::from(cell_width.max(1));
+    let cell_height = f32::from(cell_height.max(1));
+    let max_columns = f32::from(rect.width);
+    let max_rows = f32::from(rect.height);
+    let scale = ((max_columns * cell_width) / image.width as f32)
+        .min((max_rows * cell_height) / image.height as f32)
+        .min(1.0);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let columns = ((image.width as f32 * scale) / cell_width)
+        .round()
+        .clamp(1.0, max_columns) as u16;
+    let rows = ((image.height as f32 * scale) / cell_height)
+        .round()
+        .clamp(1.0, max_rows) as u16;
+    Some(ImagePlacement {
+        cells: (columns, rows),
+        at: (
+            rect.x + rect.width.saturating_sub(columns) / 2,
+            rect.y + rect.height.saturating_sub(rows) / 2,
+        ),
+    })
 }
 
 fn clamp_cursor(buffer: &Buffer, cursor: &mut Cursor) {
@@ -4046,6 +4260,41 @@ mod tests {
         let mut app = app();
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
         assert_eq!(app.buffer.text(), "A");
+    }
+
+    #[test]
+    fn an_image_opens_in_the_editor_and_locks_focus_to_the_inspector() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/project");
+        let image_path = root.join("figures/band-structure.png");
+        let mut app = App::with_size(Some(image_path), 120, 30);
+        app.setup = None;
+        assert!(app.image.is_some());
+        assert_eq!(app.focus, Focus::Inspector);
+
+        app.handle_key(ctrl('1'));
+        assert_eq!(app.focus, Focus::Inspector);
+
+        app.open_document(&root.join("main.tex"), None);
+        assert!(app.image.is_none());
+        assert_eq!(app.focus, Focus::Editor);
+        assert!(app
+            .buffer
+            .path()
+            .is_some_and(|path| path.ends_with("main.tex")));
+    }
+
+    #[test]
+    fn resizing_the_inspector_delays_the_preview() {
+        let mut app = App::with_size(None, 120, 30);
+        app.setup = None;
+        app.inspector.open = true;
+        app.focus = Focus::Inspector;
+        assert!(app.preview_due.is_none());
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(app.preview_due.is_some());
+        let first = app.preview_due;
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        assert!(app.preview_due >= first);
     }
 
     #[test]

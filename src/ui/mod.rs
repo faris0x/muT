@@ -42,6 +42,23 @@ pub fn preview_rect(app: &App) -> Rect {
     preview_area
 }
 
+/// The editor's inner rect, where the body text and the image viewer draw.
+pub fn editor_rect(app: &App) -> Rect {
+    let area = Rect::new(0, 0, app.width, app.height);
+    let [content_area, _] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let inspector_width = app.inspector_width();
+    let editor_area = if inspector_width > 0 && content_area.width > inspector_width {
+        let [editor_area, _] =
+            Layout::horizontal([Constraint::Min(1), Constraint::Length(inspector_width)])
+                .areas(content_area);
+        editor_area
+    } else {
+        content_area
+    };
+    Block::bordered().inner(editor_area)
+}
+
 pub fn render(app: &App, frame: &mut Frame) {
     let area = frame.area();
     let theme = app.theme;

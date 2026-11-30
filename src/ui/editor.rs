@@ -16,6 +16,20 @@ use crate::ui::syntax::SynSpan;
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
+    if let Some(image) = &app.image {
+        let caption = Line::from(Span::styled(
+            format!(
+                " Viewing {}  ({}×{})  inspector focus ",
+                image.name, image.width, image.height
+            ),
+            Style::default().fg(theme.dim).bg(theme.bg),
+        ));
+        frame.render_widget(
+            Paragraph::new(caption).style(Style::default().bg(theme.bg)),
+            area,
+        );
+        return;
+    }
     let gutter = app.gutter_width();
     let rows = usize::from(area.height);
     let mut lines: Vec<Line> = Vec::with_capacity(rows);

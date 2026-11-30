@@ -56,6 +56,38 @@ pub fn upload(out: &mut impl Write, id: u32, png: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Upload raw RGBA pixels as image `id`. The terminal decodes nothing; this
+/// is how JPEG, GIF and the other formats reach the graphics protocol.
+pub fn upload_rgba(
+    out: &mut impl Write,
+    id: u32,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> io::Result<()> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(rgba)?;
+    let compressed = encoder.finish()?;
+    let base64_text = base64::engine::general_purpose::STANDARD.encode(&compressed);
+    let payload = base64_text.as_bytes();
+    let chunks: Vec<&[u8]> = payload.chunks(4096).collect();
+
+    for (index, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(index + 1 < chunks.len());
+        if index == 0 {
+            write!(
+                out,
+                "\x1b_Ga=t,f=32,o=z,t=d,i={id},q=2,s={width},v={height},m={more};"
+            )?;
+        } else {
+            write!(out, "\x1b_Gm={more};")?;
+        }
+        out.write_all(chunk)?;
+        out.write_all(b"\x1b\\")?;
+    }
+    Ok(())
+}
+
 /// Delete image `id` and all its placements.
 pub fn delete_image(out: &mut impl Write, id: u32) -> io::Result<()> {
     write!(out, "\x1b_Ga=d,d=i,i={id},q=2\x1b\\")

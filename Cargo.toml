@@ -1,6 +1,6 @@
 [package]
 name = "mut"
-version = "2.0.0-alpha.12"
+version = "2.0.0-alpha.13"
 edition = "2021"
 rust-version = "1.90"
 description = "A terminal LaTeX studio (μT)"
@@ -20,6 +20,7 @@ color-eyre = "0.6"
 crossterm = "0.29"
 base64 = "0.22"
 flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 hayro = "0.9"
 png = "0.17"
 ratatui = "0.30"

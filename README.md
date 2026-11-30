@@ -60,6 +60,7 @@ card once per session and keeps working either way.
 | Arrow keys | Pan (preview, when zoomed) |
 | `i` | Invert the page (preview) |
 | `Shift+Left` / `Shift+Right` | Widen / narrow the right pane (inspector focus) |
+| Enter on an image in Files | View it in the editor, inspector focus |
 | Click in the preview | Jump to the source line |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
@@ -85,6 +86,13 @@ in the working tree. Enter shows a diff, `s` stages, `S` stages everything,
 `b` shows blame. Every Git
 call runs on a worker thread. A project that is not its own repository keeps
 the Git tab empty and `mut check` explains why.
+
+The Files tab also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
+and shown in the editor pane through the Kitty graphics protocol. While an
+image is on screen the inspector keeps focus, so Esc and `Ctrl+1` do not drop
+you into a text editor; open any text file to return to editing. Resizing the
+inspector waits half a second after the last Shift+Left or Shift+Right before
+re-rendering the page, so holding the key does not raster on every press.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.
