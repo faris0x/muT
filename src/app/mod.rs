@@ -389,6 +389,8 @@ pub struct App {
     preview_active: usize,
     preview_reset: bool,
     preview_due: Option<Instant>,
+    /// The preview is pulled off the screen while the split is moving.
+    pub preview_hidden: bool,
     image_reset: bool,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
@@ -532,6 +534,7 @@ impl App {
             preview_active: 0,
             preview_reset: false,
             preview_due: None,
+            preview_hidden: false,
             image_reset: false,
             build_tx: Some(request_tx),
             build_rx: report_rx,
@@ -2335,6 +2338,7 @@ impl App {
                         night: result.night,
                     }));
                     self.preview.error = None;
+                    self.preview_hidden = false;
                     self.dirty = true;
                 }
                 Err(error) => {
@@ -2343,6 +2347,7 @@ impl App {
                         && result.night == self.preview.night
                     {
                         self.preview.error = Some(error);
+                        self.preview_hidden = false;
                         self.dirty = true;
                     }
                 }
@@ -2360,7 +2365,7 @@ impl App {
             kitty::delete_image(out, PREVIEW_IDS[1])?;
             self.preview_reset = false;
         }
-        if !self.preview_visible() {
+        if !self.preview_visible() || self.preview_hidden {
             if self.preview_placement.take().is_some() {
                 kitty::delete_placement(out, PREVIEW_IDS[self.preview_active])?;
             }
@@ -3246,16 +3251,16 @@ impl App {
             self.inspector.split - step
         };
         self.inspector.split = split.clamp(0.125, 0.875);
-        self.preview_placement = None;
-        self.preview_uploaded = None;
+        // Pull the page off the screen and raster again only after the split
+        // has been still for half a second. The upload stays cached, so a
+        // resize never retransmits the image.
+        self.preview_hidden = true;
         if let Some(image) = &mut self.image {
             image.placement = None;
         }
-        // Re-raster only after the split has been still for half a second.
         self.preview_due = Some(Instant::now() + Duration::from_millis(500));
         self.rebuild_wrap();
         self.ensure_visible();
-        self.prepare();
         self.dirty = true;
     }
 
@@ -4292,6 +4297,7 @@ mod tests {
         assert!(app.preview_due.is_none());
         app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
         assert!(app.preview_due.is_some());
+        assert!(app.preview_hidden);
         let first = app.preview_due;
         app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
         assert!(app.preview_due >= first);

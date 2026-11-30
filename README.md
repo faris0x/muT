@@ -91,8 +91,9 @@ The Files tab also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
 and shown in the editor pane through the Kitty graphics protocol. While an
 image is on screen the inspector keeps focus, so Esc and `Ctrl+1` do not drop
 you into a text editor; open any text file to return to editing. Resizing the
-inspector waits half a second after the last Shift+Left or Shift+Right before
-re-rendering the page, so holding the key does not raster on every press.
+inspector removes the page from the screen immediately, then waits half a
+second after the last Shift+Left or Shift+Right before rendering it again. The
+image is never retransmitted during a resize, only re-placed.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

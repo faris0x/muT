@@ -426,6 +426,8 @@ fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         " No preview yet. Build with Ctrl+B."
     } else if let Some(error) = &app.preview.error {
         error.as_str()
+    } else if app.preview_hidden {
+        " Resizing…"
     } else if app.preview.image.is_none() {
         " Rendering…"
     } else {
