@@ -58,7 +58,6 @@ pub const INSPECTOR_LOG: &str = "view.inspector_log";
 pub const INSPECTOR_PREVIEW: &str = "view.inspector_preview";
 pub const INSPECTOR_FILES: &str = "view.inspector_files";
 pub const INSPECTOR_OUTLINE: &str = "view.inspector_outline";
-pub const INSPECTOR_GIT: &str = "view.inspector_git";
 pub const SAVE: &str = "file.save";
 pub const FILE_RELOAD: &str = "file.reload";
 pub const UNDO: &str = "edit.undo";
@@ -191,15 +190,6 @@ pub static REGISTRY: &[CommandSpec] = &[
         keys: &[
             Chord::new(KeyCode::Char('5'), KeyModifiers::ALT),
             Chord::new(KeyCode::F(6), KeyModifiers::NONE),
-        ],
-    },
-    CommandSpec {
-        id: INSPECTOR_GIT,
-        title: "Inspector: git",
-        category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('6'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(7), KeyModifiers::NONE),
         ],
     },
     CommandSpec {

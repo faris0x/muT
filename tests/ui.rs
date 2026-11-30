@@ -135,7 +135,7 @@ fn inspector_lists_problems() {
 
     let buffer = render(&app, 120, 24);
     let text = text(&buffer);
-    assert!(text.contains("Prob 1"));
+    assert!(text.contains("Problems 1"));
     assert!(text.contains("Undefined control"));
     assert!(text.contains("Enter jump"));
 }
