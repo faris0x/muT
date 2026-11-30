@@ -16,8 +16,8 @@ short pause, in tens of milliseconds once the session is warm. The inspector's
 Preview tab shows the page, rendered with hayro and placed through the Kitty
 graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
 so a page turn takes about five milliseconds once the neighbouring pages are
-warm. A click in the preview jumps to the source line with SyncTeX. The version title on the frame is typeset by
-PhiTeX and cached.
+warm. A click in the preview jumps to the source line with SyncTeX. The frame
+title is ordinary terminal text.
 
 ## Keys
 

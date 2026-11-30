@@ -10,8 +10,6 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
-pub const TITLE_DPI: u32 = 600;
-
 #[derive(Debug, Clone)]
 pub struct RenderedPage {
     pub png: Vec<u8>,
@@ -116,52 +114,6 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
             .map_err(|error| format!("PNG data: {error}"))?;
     }
     Ok(out)
-}
-
-/// A transparent page tinted for the frame's version title.
-#[allow(clippy::cast_precision_loss)]
-pub fn render_title(pdf: Arc<Vec<u8>>, tint: (u8, u8, u8)) -> Result<RenderedPage, String> {
-    use hayro::vello_cpu::color::palette::css::TRANSPARENT;
-
-    let document = Pdf::new(pdf).map_err(|_| "the PDF could not be read".to_string())?;
-    let pages = document.pages();
-    if pages.is_empty() {
-        return Err("the PDF has no pages".to_string());
-    }
-    let page = &pages[0];
-    let scale = TITLE_DPI as f32 / 72.0;
-    let pixmap = render(
-        page,
-        &RenderCache::new(),
-        &InterpreterSettings::default(),
-        &RenderSettings::default(),
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: TRANSPARENT,
-        },
-    );
-
-    let width = u32::from(pixmap.width());
-    let height = u32::from(pixmap.height());
-    let mut rgba = pixmap.data_as_u8_slice().to_vec();
-    for pixel in rgba.chunks_exact_mut(4) {
-        if pixel[3] > 0 {
-            pixel[0] = tint.0;
-            pixel[1] = tint.1;
-            pixel[2] = tint.2;
-        }
-    }
-
-    let png = encode_png(width, height, &rgba)?;
-    Ok(RenderedPage {
-        png,
-        width,
-        height,
-        page_width: page.render_dimensions().0,
-        page_height: page.render_dimensions().1,
-        pages: pages.len(),
-    })
 }
 
 #[cfg(test)]

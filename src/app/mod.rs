@@ -103,7 +103,6 @@ impl Default for Inspector {
 /// Two image ids alternate so a new page can be placed above the old one
 /// before the old one is removed.
 const PREVIEW_IDS: [u32; 2] = [100, 102];
-const TITLE_ID: u32 = 101;
 const PREVIEW_DPI: u32 = 600;
 /// Pages kept warm on either side of the current one.
 const PREFETCH_PAGES: usize = 5;
@@ -258,7 +257,6 @@ pub struct App {
     pub synctex: Option<crate::tex::synctex::SyncTex>,
     pub workspace: Workspace,
     pub outline: Vec<OutlineItem>,
-    pub title_image: Option<Arc<crate::ui::title::TitleImage>>,
     raster_tx: Option<Sender<RasterRequest>>,
     prefetch_tx: Option<Sender<RasterRequest>>,
     raster_rx: Receiver<RasterResult>,
@@ -274,9 +272,6 @@ pub struct App {
     preview_uploaded: Option<PreviewUpload>,
     preview_active: usize,
     preview_reset: bool,
-    title_rx: Receiver<Arc<crate::ui::title::TitleImage>>,
-    title_uploaded: Option<usize>,
-    title_placement: Option<u16>,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
     build_due: Option<Instant>,
@@ -354,12 +349,6 @@ impl App {
         };
         let (request_tx, report_rx) = spawn_build_worker(source);
         let (raster_tx, prefetch_tx, raster_rx) = spawn_raster_worker();
-        let accent = match theme.accent {
-            ratatui::style::Color::Rgb(red, green, blue) => (red, green, blue),
-            _ => (206, 214, 224),
-        };
-        let title_rx = crate::ui::title::spawn(accent);
-
         let mut app = Self {
             running: true,
             dirty: true,
@@ -383,7 +372,6 @@ impl App {
             synctex: None,
             workspace: Workspace::default(),
             outline: Vec::new(),
-            title_image: None,
             raster_tx: Some(raster_tx),
             prefetch_tx: Some(prefetch_tx),
             raster_rx,
@@ -399,9 +387,6 @@ impl App {
             preview_uploaded: None,
             preview_active: 0,
             preview_reset: false,
-            title_rx,
-            title_uploaded: None,
-            title_placement: None,
             build_tx: Some(request_tx),
             build_rx: report_rx,
             build_due: None,
@@ -683,7 +668,6 @@ impl App {
             self.poll_build();
             self.tick_build();
             self.poll_preview();
-            self.poll_title();
             if self.last_disk_check.elapsed() > Duration::from_millis(600) {
                 self.last_disk_check = Instant::now();
                 self.check_disk();
@@ -692,7 +676,6 @@ impl App {
                 tui.draw(|frame| ui::render(self, frame))?;
                 self.dirty = false;
                 self.present_preview(tui.backend_mut())?;
-                self.present_title(tui.backend_mut())?;
                 tui.backend_mut().flush()?;
             }
 
@@ -729,8 +712,6 @@ impl App {
         self.preview_uploaded = None;
         self.preview_active = 0;
         self.preview_reset = true;
-        self.title_placement = None;
-        self.title_uploaded = None;
         self.rebuild_wrap();
         self.ensure_visible();
         self.prepare();
@@ -1673,51 +1654,6 @@ impl App {
             cells: (columns, rows),
             at: (at_x, at_y),
         }
-    }
-
-    fn poll_title(&mut self) {
-        if let Ok(image) = self.title_rx.try_recv() {
-            self.title_image = Some(image);
-            self.dirty = true;
-        }
-    }
-
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
-    fn present_title(&mut self, out: &mut impl Write) -> std::io::Result<()> {
-        if !kitty::available() {
-            return Ok(());
-        }
-        let Some(image) = self.title_image.clone() else {
-            return Ok(());
-        };
-        let (cell_width, cell_height) = crate::term::cell_size();
-        let aspect = image.width as f32 / image.height.max(1) as f32;
-        let max = f32::from(self.width.saturating_sub(2)).max(4.0);
-        let columns = (aspect * (f32::from(cell_height) / f32::from(cell_width.max(1))))
-            .round()
-            .clamp(4.0, max) as u16;
-        if self.title_placement == Some(columns) {
-            return Ok(());
-        }
-        kitty::delete_placement(out, TITLE_ID)?;
-        if self.title_uploaded != Some(image.png.len()) {
-            kitty::delete_image(out, TITLE_ID)?;
-            kitty::upload(out, TITLE_ID, &image.png)?;
-            self.title_uploaded = Some(image.png.len());
-        }
-        kitty::place(
-            out,
-            TITLE_ID,
-            (0, 0, image.width, image.height),
-            (columns, 1),
-            (1, 0),
-        )?;
-        self.title_placement = Some(columns);
-        Ok(())
     }
 
     fn handle_overlay_key(&mut self, key: KeyEvent) {
