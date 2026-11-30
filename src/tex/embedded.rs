@@ -70,27 +70,36 @@ impl PhitexBackend {
         }
     }
 
-    fn report(&mut self, path: &Path, text: &str) -> BuildReport {
+    fn report(&mut self, request: &BuildRequest) -> BuildReport {
+        let path = &request.path;
+        let text = &request.text;
         let start = Instant::now();
         let recreate = self
             .active
             .as_ref()
-            .is_none_or(|active| active.path != path);
+            .is_none_or(|active| active.path.as_path() != path.as_path());
 
         if recreate {
             match make_active(path, text, &self.cache, self.source) {
                 Ok(active) => self.active = Some(active),
                 Err(error) => return BuildReport::error(error),
             }
-        } else if let Some(active) = self.active.as_mut() {
-            active
-                .session
-                .set_text(phitex_live::tex::chars_owned(text.as_bytes().to_vec()));
         }
 
         let Some(active) = self.active.as_mut() else {
             return BuildReport::error("no session");
         };
+        active
+            .session
+            .set_text(phitex_live::tex::chars_owned(text.as_bytes().to_vec()));
+        for (file, text) in &request.files {
+            active
+                .session
+                .set_buffer(&file.to_string_lossy(), Some(text));
+        }
+        // Pick up files changed outside the editor and any included file
+        // whose saved bytes moved.
+        active.session.reread_all();
         let report = active.session.build();
         if !report.format_failed && report.out.errors.is_empty() {
             if let Some(gz) = active.session.synctex_now() {
@@ -103,7 +112,7 @@ impl PhitexBackend {
 
 impl TexBackend for PhitexBackend {
     fn build(&mut self, request: &BuildRequest) -> BuildReport {
-        self.report(&request.path, &request.text)
+        self.report(request)
     }
 }
 

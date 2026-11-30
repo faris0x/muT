@@ -55,8 +55,9 @@ included section opens inside the paper that includes it. The Files tab shows
 the workspace tree; `r` makes a selected document the root and `f` filters the
 tree. The Outline tab lists sections, floats, equations and labels, and Enter
 jumps to the source. Open files, cursors and expanded directories are restored
-on the next start. External changes reload a clean buffer and never overwrite a
-dirty one.
+on the next start. Unsaved edits in an included section reach the next build
+without saving; files changed on disk are reread, and a clean buffer reloads
+while a dirty one keeps its text.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

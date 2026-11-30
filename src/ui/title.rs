@@ -77,6 +77,7 @@ fn build(tint: (u8, u8, u8)) -> Option<Arc<TitleImage>> {
     let report = backend.build(&BuildRequest {
         path: path.clone(),
         text,
+        files: Vec::new(),
     });
     if !report.success {
         tracing::warn!(

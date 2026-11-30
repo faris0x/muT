@@ -1079,6 +1079,12 @@ impl App {
 
         let text = if active.as_deref() == Some(path.as_path()) {
             self.buffer.text()
+        } else if let Some(document) = self
+            .buffers
+            .iter()
+            .find(|document| document.buffer.path() == Some(path.as_path()))
+        {
+            document.buffer.text()
         } else {
             match std::fs::read_to_string(&path) {
                 Ok(text) => text,
@@ -1088,21 +1094,27 @@ impl App {
                 }
             }
         };
-        if active.as_deref() != Some(path.as_path())
-            && (self.buffer.modified()
-                || self
-                    .buffers
-                    .iter()
-                    .any(|document| document.buffer.modified()))
-        {
-            self.set_message("Save the included files before rebuilding");
-            return;
+
+        let mut files: Vec<(PathBuf, String)> = self
+            .buffers
+            .iter()
+            .filter_map(|document| {
+                document.buffer.path().and_then(|file| {
+                    (file != path.as_path()).then(|| (file.to_path_buf(), document.buffer.text()))
+                })
+            })
+            .collect();
+        if let Some(file) = &active {
+            if file != &path {
+                files.push((file.clone(), self.buffer.text()));
+            }
         }
+
         let Some(tx) = &self.build_tx else {
             self.set_message("The build worker is not running");
             return;
         };
-        let request = BuildRequest { path, text };
+        let request = BuildRequest { path, text, files };
         if tx.send(request).is_err() {
             self.build_tx = None;
             self.set_message("The build worker stopped");

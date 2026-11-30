@@ -18,6 +18,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
     let first = backend.build(&BuildRequest {
         path: path.clone(),
         text: text.clone(),
+        files: Vec::new(),
     });
     eprintln!(
         "first: success={} elapsed={:?}",
@@ -39,7 +40,11 @@ fn embedded_builds_and_rebuilds_incrementally() {
         "Incremental Typesetting for the Terminal",
         "Incremental Typesetting for the Terminal, Revised",
     );
-    let second = backend.build(&BuildRequest { path, text: edited });
+    let second = backend.build(&BuildRequest {
+        path,
+        text: edited,
+        files: Vec::new(),
+    });
     eprintln!(
         "second: success={} elapsed={:?}",
         second.success, second.elapsed
@@ -61,6 +66,7 @@ fn shelf_builds_without_texlive() {
     let report = backend.build(&BuildRequest {
         path: path.clone(),
         text: text.clone(),
+        files: Vec::new(),
     });
     eprintln!(
         "shelf: success={} elapsed={:?} pdf={:?}",
@@ -80,7 +86,11 @@ fn shelf_builds_without_texlive() {
         "Incremental Typesetting for the Terminal",
         "Incremental Typesetting from Shelf",
     );
-    let second = backend.build(&BuildRequest { path, text: edited });
+    let second = backend.build(&BuildRequest {
+        path,
+        text: edited,
+        files: Vec::new(),
+    });
     eprintln!(
         "shelf edit: success={} elapsed={:?}",
         second.success, second.elapsed
@@ -96,7 +106,11 @@ fn shelf_reports_the_error_line() {
     let cache = r#mut::config::paths::cache_dir().join("phitex-shelf-test");
 
     let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
-    let report = backend.build(&BuildRequest { path, text });
+    let report = backend.build(&BuildRequest {
+        path,
+        text,
+        files: Vec::new(),
+    });
     eprintln!(
         "shelf error: success={} problems={:?}",
         report.success,
@@ -109,4 +123,36 @@ fn shelf_reports_the_error_line() {
         .find(|problem| problem.severity == r#mut::tex::Severity::Error)
         .expect("an error");
     assert_eq!(error.line, 6, "\\undefinedcommand is on line 7");
+}
+
+#[test]
+#[ignore = "needs network on the first run"]
+fn builds_an_unsaved_included_buffer() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/paper.tex");
+    let intro = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/paper/sections/intro.tex");
+    let text = std::fs::read_to_string(&path).expect("the fixture");
+    let intro_text = std::fs::read_to_string(&intro).expect("the section");
+    let cache = r#mut::config::paths::cache_dir().join("phitex-shelf-test");
+    let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
+
+    let first = backend.build(&BuildRequest {
+        path: path.clone(),
+        text: text.clone(),
+        files: Vec::new(),
+    });
+    assert!(first.success, "the first build failed");
+    let before = std::fs::read(first.pdf.expect("a PDF")).expect("the PDF");
+
+    let edited = intro_text.replace(
+        "distance between a keystroke",
+        "unsaved distance between a keystroke",
+    );
+    let second = backend.build(&BuildRequest {
+        path,
+        text,
+        files: vec![(intro, edited)],
+    });
+    assert!(second.success, "the unsaved edit failed");
+    let after = std::fs::read(second.pdf.expect("a PDF")).expect("the PDF");
+    assert_ne!(before, after, "the unsaved section did not reach the PDF");
 }

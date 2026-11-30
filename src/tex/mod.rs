@@ -83,6 +83,9 @@ pub enum TexSource {
 pub struct BuildRequest {
     pub path: PathBuf,
     pub text: String,
+    /// Open buffers other than the root, by path. They are the editor's
+    /// text, which may be newer than the file on disk.
+    pub files: Vec<(PathBuf, String)>,
 }
 
 /// The engine. One backend lives for the process, so the session keeps its
