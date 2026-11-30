@@ -7,6 +7,10 @@
 //! reported as a state rather than an error, so editing and building keep
 //! working without it.
 
+pub mod repo;
+
+pub use repo::{FileStatus, Repo, Status};
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;

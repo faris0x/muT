@@ -148,3 +148,11 @@ setup card once per session:
 
 Project issues appear in Problems with their file and line; Enter opens the
 issue. Structure issues never block a build.
+
+## Git in the editor
+
+When the project root is the Git root, the status line shows the branch and
+ahead/behind counts, the Files tree and the gutter show change markers, and
+the Git tab lists changes, stages, unstages and commits. All of it runs on a
+worker thread. A project that sits inside a parent repository keeps the Git
+tab empty, since μT does not treat the parent as the project.

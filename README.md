@@ -9,7 +9,7 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 ## Status
 
 Phase 7 of the rewrite: the workspace, the rebuild loop, the live page preview,
-SyncTeX and the project layer. PhiTeX
+SyncTeX, the project layer and Git. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
@@ -51,8 +51,9 @@ card once per session and keeps working either way.
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
 | `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
 | `Alt+4` / `Alt+5` | Inspector: files / outline |
+| `Alt+6` | Inspector: git |
 | `F2` / `F3` / `F4` | Inspector: problems / log / preview |
-| `F5` / `F6` | Inspector: files / outline |
+| `F5` / `F6` / `F7` | Inspector: files / outline / git |
 | `+` / `-` / `0` | Zoom in / out / fit (preview) |
 | `n` / `p` | Next / previous page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
@@ -72,6 +73,16 @@ jumps to the source. Open files, cursors and expanded directories are restored
 on the next start. Unsaved edits in an included section reach the next build
 without saving; files changed on disk are reread, and a clean buffer reloads
 while a dirty one keeps its text.
+
+When the project is its own Git repository, the branch and ahead/behind counts
+sit in the status line, the Files tree carries change markers, and the editor
+gutter marks added and changed lines after a save. The Git tab lists changes;
+the two-letter code is index then worktree, so `M.` is staged and `.M` is only
+in the working tree. Enter shows a diff, `s` stages, `S` stages everything,
+`u` unstages, `c` opens a commit card, `l` shows the selected file's log and
+`b` shows blame. Every Git
+call runs on a worker thread. A project that is not its own repository keeps
+the Git tab empty and `mut check` explains why.
 
 The `testdata/paper` document is a good fixture, including Arabic and wide
 characters in `testdata/arabic`.

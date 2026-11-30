@@ -3,6 +3,7 @@
 
 //! Application shell: state, event loop and key dispatch.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -26,6 +27,7 @@ use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::fs::session::{self, SavedCursor, Session};
 use crate::fs::workspace::Workspace;
+use crate::git;
 use crate::pdf;
 use crate::term;
 use crate::term::kitty;
@@ -60,9 +62,24 @@ pub struct HelpState {
     pub scroll: usize,
 }
 
+pub struct TextView {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub scroll: usize,
+    pub diff: bool,
+}
+
+pub struct CommitState {
+    pub repo: PathBuf,
+    pub message: String,
+    pub files: Vec<git::FileStatus>,
+}
+
 pub enum Overlay {
     Palette(PaletteState),
     Help(HelpState),
+    Text(TextView),
+    Commit(CommitState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +95,7 @@ pub enum InspectorTab {
     Preview,
     Files,
     Outline,
+    Git,
 }
 
 pub struct Inspector {
@@ -85,6 +103,7 @@ pub struct Inspector {
     pub tab: InspectorTab,
     pub selected: usize,
     pub outline_selected: usize,
+    pub git_selected: usize,
     pub log_scroll: usize,
 }
 
@@ -95,6 +114,7 @@ impl Default for Inspector {
             tab: InspectorTab::Log,
             selected: 0,
             outline_selected: 0,
+            git_selected: 0,
             log_scroll: 0,
         }
     }
@@ -158,6 +178,47 @@ impl Default for Preview {
             hash: 0,
         }
     }
+}
+
+enum GitRequest {
+    Status(PathBuf),
+    Gutter {
+        root: PathBuf,
+        path: PathBuf,
+    },
+    Diff {
+        root: PathBuf,
+        path: PathBuf,
+        untracked: bool,
+    },
+    Log {
+        root: PathBuf,
+        path: Option<PathBuf>,
+    },
+    Blame {
+        root: PathBuf,
+        path: PathBuf,
+    },
+    Stage {
+        root: PathBuf,
+        path: PathBuf,
+    },
+    StageAll(PathBuf),
+    Unstage {
+        root: PathBuf,
+        path: PathBuf,
+    },
+    Commit {
+        root: PathBuf,
+        message: String,
+    },
+}
+
+enum GitReply {
+    Status(Result<git::Status, String>),
+    Gutter(PathBuf, Result<HashMap<usize, char>, String>),
+    Text(String, Result<Vec<String>, String>),
+    Done(Result<String, String>),
 }
 
 struct RasterRequest {
@@ -282,6 +343,8 @@ pub struct App {
     pub synctex: Option<crate::tex::synctex::SyncTex>,
     pub workspace: Workspace,
     pub outline: Vec<OutlineItem>,
+    pub git_status: Option<git::Status>,
+    pub git_gutter: HashMap<usize, char>,
     raster_tx: Option<Sender<RasterRequest>>,
     prefetch_tx: Option<Sender<RasterRequest>>,
     raster_rx: Receiver<RasterResult>,
@@ -299,6 +362,9 @@ pub struct App {
     preview_reset: bool,
     build_tx: Option<Sender<BuildRequest>>,
     build_rx: Receiver<BuildReport>,
+    git_tx: Option<Sender<GitRequest>>,
+    git_rx: Receiver<GitReply>,
+    git_root: Option<PathBuf>,
     build_due: Option<Instant>,
     build_manual: bool,
     anchor: Option<Cursor>,
@@ -381,6 +447,7 @@ impl App {
         };
         let (request_tx, report_rx) = spawn_build_worker(source);
         let (raster_tx, prefetch_tx, raster_rx) = spawn_raster_worker();
+        let (git_tx, git_rx) = spawn_git_worker();
         let mut app = Self {
             running: true,
             dirty: true,
@@ -411,6 +478,8 @@ impl App {
             synctex: None,
             workspace: Workspace::default(),
             outline: Vec::new(),
+            git_status: None,
+            git_gutter: HashMap::new(),
             raster_tx: Some(raster_tx),
             prefetch_tx: Some(prefetch_tx),
             raster_rx,
@@ -428,6 +497,9 @@ impl App {
             preview_reset: false,
             build_tx: Some(request_tx),
             build_rx: report_rx,
+            git_tx: Some(git_tx),
+            git_rx,
+            git_root: None,
             build_due: None,
             build_manual: false,
             anchor: None,
@@ -530,6 +602,8 @@ impl App {
         self.ensure_visible();
         self.rebuild_outline();
         self.refresh_project();
+        self.request_git_status();
+        self.request_gutter();
     }
 
     fn stash_active(&mut self) -> OpenDocument {
@@ -603,6 +677,8 @@ impl App {
         }
         self.workspace.expand_to(path);
         self.rebuild_outline();
+        self.git_gutter.clear();
+        self.request_gutter();
         self.save_session();
     }
 
@@ -713,6 +789,219 @@ impl App {
         }
     }
 
+    fn git_ready(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_none_or(|project| project.git.is_ready())
+    }
+
+    fn git_root(&self) -> PathBuf {
+        self.git_root
+            .clone()
+            .unwrap_or_else(|| self.workspace.root().to_path_buf())
+    }
+
+    fn request_git_status(&mut self) {
+        if !self.git_ready() || self.workspace.root().as_os_str().is_empty() {
+            self.git_status = None;
+            self.git_gutter.clear();
+            return;
+        }
+        let Some(tx) = &self.git_tx else {
+            return;
+        };
+        let _ = tx.send(GitRequest::Status(self.workspace.root().to_path_buf()));
+    }
+
+    fn request_gutter(&mut self) {
+        let Some(path) = self.buffer.path().map(PathBuf::from) else {
+            self.git_gutter.clear();
+            return;
+        };
+        if !self.git_ready() {
+            self.git_gutter.clear();
+            return;
+        }
+        let Some(tx) = &self.git_tx else {
+            return;
+        };
+        let _ = tx.send(GitRequest::Gutter {
+            root: self.git_root(),
+            path,
+        });
+    }
+
+    fn git_diff_selected(&mut self) {
+        let Some(file) = self
+            .git_status
+            .as_ref()
+            .and_then(|status| status.files.get(self.inspector.git_selected))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(tx) = &self.git_tx else {
+            return;
+        };
+        let untracked = file.untracked();
+        let _ = tx.send(GitRequest::Diff {
+            root: self.git_root(),
+            path: file.path,
+            untracked,
+        });
+    }
+
+    fn git_stage_selected(&mut self) {
+        let Some(file) = self
+            .git_status
+            .as_ref()
+            .and_then(|status| status.files.get(self.inspector.git_selected))
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(tx) = &self.git_tx {
+            let _ = tx.send(GitRequest::Stage {
+                root: self.git_root(),
+                path: file.path,
+            });
+        }
+    }
+
+    fn git_unstage_selected(&mut self) {
+        let Some(file) = self
+            .git_status
+            .as_ref()
+            .and_then(|status| status.files.get(self.inspector.git_selected))
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(tx) = &self.git_tx {
+            let _ = tx.send(GitRequest::Unstage {
+                root: self.git_root(),
+                path: file.path,
+            });
+        }
+    }
+
+    fn git_action(&mut self, key: KeyCode) -> bool {
+        match key {
+            KeyCode::Char('s') => {
+                self.git_stage_selected();
+                true
+            }
+            KeyCode::Char('S') => {
+                if let Some(tx) = &self.git_tx {
+                    let _ = tx.send(GitRequest::StageAll(self.git_root()));
+                }
+                true
+            }
+            KeyCode::Char('u') => {
+                self.git_unstage_selected();
+                true
+            }
+            KeyCode::Char('c') => {
+                let (repo, files) = self.git_status.as_ref().map_or_else(
+                    || (self.workspace.root().to_path_buf(), Vec::new()),
+                    |status| (status.repo.clone(), status.files.clone()),
+                );
+                self.overlay = Some(Overlay::Commit(CommitState {
+                    repo,
+                    message: String::new(),
+                    files,
+                }));
+                true
+            }
+            KeyCode::Char('l') => {
+                if let Some(tx) = &self.git_tx {
+                    let path = self
+                        .git_status
+                        .as_ref()
+                        .and_then(|status| status.files.get(self.inspector.git_selected))
+                        .map(|file| file.path.clone());
+                    let _ = tx.send(GitRequest::Log {
+                        root: self.git_root(),
+                        path,
+                    });
+                }
+                true
+            }
+            KeyCode::Char('b') => {
+                if let (Some(path), Some(tx)) =
+                    (self.buffer.path().map(PathBuf::from), &self.git_tx)
+                {
+                    let _ = tx.send(GitRequest::Blame {
+                        root: self.git_root(),
+                        path,
+                    });
+                }
+                true
+            }
+            KeyCode::Char('r') => {
+                self.set_message("Refreshing git...");
+                self.request_git_status();
+                self.request_gutter();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn poll_git(&mut self) {
+        let mut changed = false;
+        while let Ok(reply) = self.git_rx.try_recv() {
+            changed = true;
+            match reply {
+                GitReply::Status(Ok(status)) => {
+                    self.git_root = Some(status.repo.clone());
+                    let len = status.files.len();
+                    self.git_status = Some(status);
+                    if self.inspector.git_selected >= len {
+                        self.inspector.git_selected = len.saturating_sub(1);
+                    }
+                }
+                GitReply::Status(Err(error)) => {
+                    self.git_status = None;
+                    self.git_root = None;
+                    if !error.is_empty() && error != "not a git repository" {
+                        self.set_message(format!("Git: {error}"));
+                    }
+                }
+                GitReply::Gutter(path, Ok(signs)) => {
+                    if self.buffer.path() == Some(path.as_path()) {
+                        self.git_gutter = signs;
+                        self.dirty = true;
+                    }
+                }
+                GitReply::Gutter(_, Err(_)) => self.git_gutter.clear(),
+                GitReply::Text(title, Ok(lines)) => {
+                    tracing::debug!(%title, lines = lines.len(), "git text");
+                    let diff = title.starts_with("Diff");
+                    self.overlay = Some(Overlay::Text(TextView {
+                        title,
+                        lines,
+                        scroll: 0,
+                        diff,
+                    }));
+                }
+                GitReply::Text(title, Err(error)) => {
+                    self.set_message(format!("{title}: {error}"));
+                }
+                GitReply::Done(Ok(message)) => {
+                    let first = message.lines().next().unwrap_or("done").to_string();
+                    self.set_message(format!("Git: {first}"));
+                    self.request_git_status();
+                    self.request_gutter();
+                }
+                GitReply::Done(Err(error)) => self.set_message(format!("Git: {error}")),
+            }
+        }
+        if changed {
+            self.dirty = true;
+        }
+    }
+
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
         while self.running && !term::signals::stop_requested() {
             self.poll_build();
@@ -720,6 +1009,7 @@ impl App {
             self.tick_project();
             self.tick_build();
             self.poll_preview();
+            self.poll_git();
             if self.last_disk_check.elapsed() > Duration::from_millis(600) {
                 self.last_disk_check = Instant::now();
                 self.check_disk();
@@ -871,6 +1161,7 @@ impl App {
             commands::INSPECTOR_PREVIEW => self.show_inspector(InspectorTab::Preview),
             commands::INSPECTOR_FILES => self.show_inspector(InspectorTab::Files),
             commands::INSPECTOR_OUTLINE => self.show_inspector(InspectorTab::Outline),
+            commands::INSPECTOR_GIT => self.show_inspector(InspectorTab::Git),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
             commands::NEWLINE => {
                 let indent = self.current_indent();
@@ -947,6 +1238,10 @@ impl App {
             InspectorTab::Preview => self.request_preview(),
             InspectorTab::Files => self.workspace.refresh(),
             InspectorTab::Outline => self.rebuild_outline(),
+            InspectorTab::Git => {
+                self.inspector.git_selected = 0;
+                self.request_git_status();
+            }
             InspectorTab::Problems => self.refresh_project(),
             InspectorTab::Log => {}
         }
@@ -999,6 +1294,20 @@ impl App {
                 }
             }
             InspectorTab::Preview => {}
+            InspectorTab::Git => {
+                let len = self
+                    .git_status
+                    .as_ref()
+                    .map_or(0, |status| status.files.len());
+                if len == 0 {
+                    return;
+                }
+                self.inspector.git_selected = if up {
+                    self.inspector.git_selected.saturating_sub(1)
+                } else {
+                    (self.inspector.git_selected + 1).min(len - 1)
+                };
+            }
             InspectorTab::Log => {
                 self.inspector.log_scroll = if up {
                     self.inspector.log_scroll.saturating_add(3)
@@ -1051,6 +1360,7 @@ impl App {
                 self.focus = Focus::Editor;
                 self.ensure_visible();
             }
+            InspectorTab::Git => self.git_diff_selected(),
             InspectorTab::Log | InspectorTab::Preview => {}
         }
     }
@@ -1073,7 +1383,10 @@ impl App {
                     self.set_message("Already the root");
                 } else {
                     self.workspace.set_root(&entry.path);
+                    self.git_root = None;
                     self.rebuild_outline();
+                    self.request_git_status();
+                    self.request_gutter();
                     self.save_session();
                     self.set_message(format!(
                         "Root: {}",
@@ -1449,6 +1762,8 @@ impl App {
             Ok(()) => {
                 self.setup = None;
                 self.refresh_project();
+                self.request_git_status();
+                self.request_gutter();
                 self.set_message("Repository created");
             }
             Err(error) => {
@@ -1551,6 +1866,9 @@ impl App {
             return false;
         }
         if self.inspector.tab == InspectorTab::Files && self.file_action(key.code) {
+            return true;
+        }
+        if self.inspector.tab == InspectorTab::Git && self.git_action(key.code) {
             return true;
         }
         if self.inspector.tab == InspectorTab::Preview {
@@ -1956,6 +2274,7 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_overlay_key(&mut self, key: KeyEvent) {
         let bound = self.keymap.lookup(key).map(|spec| spec.id);
         if matches!(self.overlay, Some(Overlay::Palette(_))) && bound == Some(commands::PALETTE)
@@ -1973,6 +2292,7 @@ impl App {
         let mut close = false;
         let mut refresh = false;
         let mut run = None;
+        let mut commit = None;
 
         match &mut overlay {
             Overlay::Palette(state) => match key.code {
@@ -2021,6 +2341,48 @@ impl App {
                 KeyCode::PageDown => state.scroll = (state.scroll + 12).min(help_max),
                 _ => {}
             },
+            Overlay::Commit(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    if state.message.trim().is_empty() {
+                        self.set_message("Commit message is empty");
+                    } else {
+                        commit = Some(state.message.clone());
+                        close = true;
+                    }
+                }
+                KeyCode::Backspace => {
+                    state.message.pop();
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    state.message.clear();
+                }
+                KeyCode::Char(ch)
+                    if key.modifiers == KeyModifiers::NONE
+                        || key.modifiers == KeyModifiers::SHIFT =>
+                {
+                    state.message.push(ch);
+                }
+                _ => {}
+            },
+            Overlay::Text(state) => {
+                let visible = usize::from(self.height.saturating_mul(3) / 4).saturating_sub(2);
+                let max = state.lines.len().saturating_sub(visible);
+                match key.code {
+                    KeyCode::Esc => close = true,
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        state.scroll = state.scroll.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        state.scroll = (state.scroll + 1).min(max);
+                    }
+                    KeyCode::PageUp => state.scroll = state.scroll.saturating_sub(12),
+                    KeyCode::PageDown => state.scroll = (state.scroll + 12).min(max),
+                    KeyCode::Home => state.scroll = 0,
+                    KeyCode::End => state.scroll = max,
+                    _ => {}
+                }
+            }
         }
 
         if close {
@@ -2033,6 +2395,15 @@ impl App {
         }
         if let Some(id) = run {
             self.dispatch(id);
+        }
+        if let Some(message) = commit {
+            if let Some(tx) = &self.git_tx {
+                let _ = tx.send(GitRequest::Commit {
+                    root: self.git_root(),
+                    message,
+                });
+                self.set_message("Committing...");
+            }
         }
     }
 
@@ -2454,6 +2825,8 @@ impl App {
                 self.rebuild_outline();
                 self.project_due = Some(Instant::now() + Duration::from_millis(250));
                 self.save_session();
+                self.request_git_status();
+                self.request_gutter();
                 if self
                     .workspace
                     .root_file()
@@ -2632,7 +3005,7 @@ impl App {
 
     pub fn gutter_width(&self) -> u16 {
         let digits = self.buffer.line_count().max(1).to_string().len();
-        u16::try_from(digits + 1).unwrap_or(u16::MAX)
+        u16::try_from(digits + 2).unwrap_or(u16::MAX)
     }
 
     pub fn rebuild_wrap(&mut self) {
@@ -2847,6 +3220,84 @@ fn spawn_raster_worker() -> (
     (raster_tx, prefetch_tx, raster_rx)
 }
 
+fn spawn_git_worker() -> (Sender<GitRequest>, Receiver<GitReply>) {
+    let (request_tx, request_rx) = mpsc::channel::<GitRequest>();
+    let (reply_tx, reply_rx) = mpsc::channel::<GitReply>();
+    std::thread::Builder::new()
+        .name("mut-git".to_string())
+        .spawn(move || {
+            while let Ok(request) = request_rx.recv() {
+                let reply = match request {
+                    GitRequest::Status(root) => {
+                        GitReply::Status(git::Repo::discover(&root).and_then(|repo| repo.status()))
+                    }
+                    GitRequest::Gutter { root, path } => {
+                        let result = git::Repo::discover(&root).and_then(|repo| repo.gutter(&path));
+                        GitReply::Gutter(path, result)
+                    }
+                    GitRequest::Diff {
+                        root,
+                        path,
+                        untracked,
+                    } => {
+                        let result = git::Repo::discover(&root).and_then(|repo| {
+                            if untracked {
+                                repo.diff_untracked(&path)
+                            } else {
+                                repo.diff(&path)
+                            }
+                        });
+                        GitReply::Text(
+                            format!("Diff {}", path.display()),
+                            result.map(|text| text.lines().map(str::to_string).collect()),
+                        )
+                    }
+                    GitRequest::Log { root, path } => {
+                        let title = path.as_ref().map_or_else(
+                            || "Log (repository)".to_string(),
+                            |path| format!("Log {}", path.display()),
+                        );
+                        GitReply::Text(
+                            title,
+                            git::Repo::discover(&root)
+                                .and_then(|repo| repo.log(path.as_deref(), 100)),
+                        )
+                    }
+                    GitRequest::Blame { root, path } => GitReply::Text(
+                        format!("Blame {}", path.display()),
+                        git::Repo::discover(&root).and_then(|repo| repo.blame(&path)),
+                    ),
+                    GitRequest::Stage { root, path } => GitReply::Done(
+                        git::Repo::discover(&root)
+                            .and_then(|repo| repo.stage(&[path]))
+                            .map(|()| "Staged".to_string()),
+                    ),
+                    GitRequest::StageAll(root) => GitReply::Done(
+                        git::Repo::discover(&root)
+                            .and_then(|repo| repo.stage_all())
+                            .map(|()| "Staged all".to_string()),
+                    ),
+                    GitRequest::Unstage { root, path } => GitReply::Done(
+                        git::Repo::discover(&root)
+                            .and_then(|repo| repo.unstage(&[path]))
+                            .map(|()| "Unstaged".to_string()),
+                    ),
+                    GitRequest::Commit { root, message } => {
+                        GitReply::Done(git::Repo::discover(&root).and_then(|repo| {
+                            repo.stage_all()?;
+                            repo.commit(&message)
+                        }))
+                    }
+                };
+                if reply_tx.send(reply).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok();
+    (request_tx, reply_rx)
+}
+
 fn backend(source: TexSource) -> Box<dyn TexBackend> {
     Box::new(crate::tex::embedded::PhitexBackend::with_source(source))
 }
@@ -2928,6 +3379,7 @@ fn is_global(id: &str) -> bool {
             | commands::INSPECTOR_PREVIEW
             | commands::INSPECTOR_FILES
             | commands::INSPECTOR_OUTLINE
+            | commands::INSPECTOR_GIT
     )
 }
 
@@ -3041,7 +3493,7 @@ mod tests {
     #[test]
     fn layout_reserves_the_frame_and_status() {
         let app = App::with_size(None, 80, 24);
-        assert_eq!(app.text_width(), 80 - 2 - 2);
+        assert_eq!(app.text_width(), 80 - 2 - usize::from(app.gutter_width()));
         assert_eq!(app.editor_rows(), 21);
     }
 
@@ -3683,5 +4135,33 @@ mod tests {
         let mut app = App::with_config(None, 80, 24, config);
         app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.buffer.text(), "  ");
+    }
+
+    #[test]
+    fn the_git_worker_reports_a_new_repository() {
+        let available = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !available {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("mut-git-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::project::scaffold::init(&root, false, Some("Test"), Some("test@example.com"))
+            .unwrap();
+        let entry = root.join("main.tex");
+        let mut app = App::with_size(Some(entry), 120, 30);
+        app.setup = None;
+        for _ in 0..100 {
+            app.poll_git();
+            if app.git_status.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = app.git_status.as_ref().expect("git status");
+        assert_eq!(status.branch, "main");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

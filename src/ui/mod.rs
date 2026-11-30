@@ -4,6 +4,7 @@
 //! Rendering: the framed editor, the inspector and the status line.
 
 pub mod card;
+pub mod commit;
 pub mod editor;
 pub mod help;
 pub mod inspector;
@@ -11,6 +12,7 @@ pub mod palette;
 pub mod setup;
 pub mod status;
 pub mod syntax;
+pub mod text_card;
 pub mod theme;
 
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -65,6 +67,8 @@ pub fn render(app: &App, frame: &mut Frame) {
         match overlay {
             Overlay::Palette(state) => palette::render(app, frame, area, state),
             Overlay::Help(state) => help::render(app, frame, area, state),
+            Overlay::Text(state) => text_card::render(app, frame, area, state),
+            Overlay::Commit(state) => commit::render(app, frame, area, state),
         }
     }
 

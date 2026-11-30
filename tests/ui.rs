@@ -138,7 +138,7 @@ fn inspector_lists_problems() {
 
     let buffer = render(&app, 120, 24);
     let text = text(&buffer);
-    assert!(text.contains("Problems 1"));
+    assert!(text.contains("Prob 1"));
     assert!(text.contains("Undefined control"));
     assert!(text.contains("Enter jump"));
 }
@@ -244,4 +244,29 @@ fn the_setup_card_is_shown_once_and_can_be_dismissed() {
     app.handle_key(ctrl('s'));
     assert!(app.setup.is_none());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_git_tab_shows_the_branch_and_changes() {
+    let mut app = App::with_size(None, 120, 24);
+    app.setup = None;
+    app.inspector.open = true;
+    app.inspector.tab = InspectorTab::Git;
+    app.git_status = Some(r#mut::git::Status {
+        repo: PathBuf::from("/repo"),
+        branch: "main".to_string(),
+        ahead: 1,
+        behind: 2,
+        files: vec![r#mut::git::FileStatus {
+            path: PathBuf::from("/repo/paper.tex"),
+            index: 'M',
+            worktree: '.',
+        }],
+    });
+
+    let text = text(&render(&app, 120, 24));
+    assert!(text.contains("main"));
+    assert!(text.contains("+1 -2"));
+    assert!(text.contains("1 staged"));
+    assert!(text.contains("paper.tex"));
 }
