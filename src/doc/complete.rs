@@ -605,105 +605,6 @@ pub fn environment_just_opened(line: &str, col: usize) -> Option<String> {
     Some(name.to_string())
 }
 
-/// The innermost environment still open at `char_index`, for the closing-tag
-/// ghost text.
-pub fn open_environment(text: &str, char_index: usize) -> Option<String> {
-    let mut stack: Vec<String> = Vec::new();
-    let bytes = text.as_bytes();
-    let limit = text
-        .char_indices()
-        .nth(char_index)
-        .map_or(bytes.len(), |(index, _)| index);
-    let mut i = 0;
-    while i < limit {
-        if bytes[i] == b'%' && !byte_escaped(bytes, i) {
-            while i < limit && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'\\' {
-            if let Some((word, after)) = control_word(text, i) {
-                if matches!(word.as_str(), "begin" | "end") {
-                    if let Some((name, after_group)) = braced_at(text, after) {
-                        let name = name.trim().to_string();
-                        if word == "begin" {
-                            if !is_ignored(&name) {
-                                stack.push(name);
-                            }
-                        } else if stack.last() == Some(&name) {
-                            stack.pop();
-                        }
-                        i = after_group;
-                        continue;
-                    }
-                }
-                i = after;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    stack.pop()
-}
-
-fn is_ignored(name: &str) -> bool {
-    matches!(
-        name,
-        "verbatim" | "verbatim*" | "lstlisting" | "minted" | "comment"
-    )
-}
-
-fn control_word(text: &str, start: usize) -> Option<(String, usize)> {
-    let bytes = text.as_bytes();
-    let mut i = start + 1;
-    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-        i += 1;
-    }
-    (i > start + 1).then(|| (text[start + 1..i].to_string(), i))
-}
-
-fn braced_at(text: &str, start: usize) -> Option<(String, usize)> {
-    let bytes = text.as_bytes();
-    let mut i = start;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    if bytes.get(i) != Some(&b'{') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut j = i;
-    while j < bytes.len() {
-        match bytes[j] {
-            b'\\' => {
-                j += 2;
-                continue;
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((text[i + 1..j].to_string(), j + 1));
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-fn byte_escaped(bytes: &[u8], index: usize) -> bool {
-    let mut count = 0;
-    let mut i = index;
-    while i > 0 && bytes[i - 1] == b'\\' {
-        count += 1;
-        i -= 1;
-    }
-    count % 2 == 1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,14 +737,5 @@ mod tests {
             Some("itemize".into())
         );
         assert_eq!(environment_just_opened("\\begin{itemize} x", 18), None);
-    }
-
-    #[test]
-    fn closing_ghost_finds_the_open_environment() {
-        let text = "\\begin{document}\n\\begin{figure}\nx\n";
-        assert_eq!(
-            open_environment(text, text.chars().count()),
-            Some("figure".into())
-        );
     }
 }

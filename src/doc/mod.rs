@@ -10,6 +10,7 @@ pub mod complete;
 pub mod cursor;
 pub mod history;
 pub mod outline;
+pub mod pair;
 pub mod search;
 pub mod text;
 pub mod wrap;

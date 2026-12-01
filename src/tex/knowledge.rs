@@ -148,14 +148,14 @@ fn curated(name: &str) -> Option<Curated> {
         "mbox" => (1, 0, "unbreakable box"),
         "makebox" => (1, 2, "box with an optional size"),
         "fbox" => (1, 0, "framed box"),
-        "parbox" => (2, 2, "paragraph box"),
+        "parbox" => (2, 1, "paragraph box"),
         "raisebox" => (2, 2, "raised or lowered box"),
-        "scalebox" => (2, 2, "scaled box"),
+        "scalebox" => (2, 1, "scaled box"),
         "resizebox" => (3, 0, "resized box"),
         "rotatebox" => (2, 1, "rotated box"),
         "textcolor" => (2, 1, "coloured text"),
         "colorbox" => (2, 1, "coloured background"),
-        "fcolorbox" => (3, 2, "framed colour box"),
+        "fcolorbox" => (3, 1, "framed colour box"),
         "color" => (1, 1, "switch colour"),
         "href" => (2, 0, "hyperlink"),
         "url" => (1, 0, "URL"),
@@ -183,6 +183,54 @@ fn curated(name: &str) -> Option<Curated> {
         "par" => (0, 0, "end the paragraph"),
         "quad" => (0, 0, "one em of space"),
         "qquad" => (0, 0, "two ems of space"),
+
+        // Math symbols.
+        "infty" => (0, 0, "infinity"),
+        "nabla" => (0, 0, "nabla"),
+        "partial" => (0, 0, "partial derivative"),
+        "forall" => (0, 0, "for all"),
+        "exists" => (0, 0, "there exists"),
+        "nexists" => (0, 0, "there does not exist"),
+        "emptyset" | "varnothing" => (0, 0, "empty set"),
+        "pm" => (0, 0, "plus or minus"),
+        "mp" => (0, 0, "minus or plus"),
+        "times" => (0, 0, "multiplication"),
+        "cdot" => (0, 0, "centred dot"),
+        "leq" => (0, 0, "less than or equal"),
+        "geq" => (0, 0, "greater than or equal"),
+        "neq" => (0, 0, "not equal"),
+        "approx" => (0, 0, "approximately"),
+        "equiv" => (0, 0, "equivalent"),
+        "sim" => (0, 0, "similar"),
+        "propto" => (0, 0, "proportional to"),
+        "to" | "rightarrow" => (0, 0, "right arrow"),
+        "leftarrow" => (0, 0, "left arrow"),
+        "Rightarrow" => (0, 0, "double right arrow"),
+        "Leftarrow" => (0, 0, "double left arrow"),
+        "leftrightarrow" => (0, 0, "both arrows"),
+        "Leftrightarrow" => (0, 0, "double both arrows"),
+        "in" => (0, 0, "element of"),
+        "notin" => (0, 0, "not an element of"),
+        "subset" => (0, 0, "subset"),
+        "subseteq" => (0, 0, "subset or equal"),
+        "supset" => (0, 0, "superset"),
+        "cup" => (0, 0, "union"),
+        "cap" => (0, 0, "intersection"),
+        "wedge" => (0, 0, "logical and"),
+        "vee" => (0, 0, "logical or"),
+        "neg" => (0, 0, "negation"),
+        "sin" => (0, 0, "sine"),
+        "cos" => (0, 0, "cosine"),
+        "tan" => (0, 0, "tangent"),
+        "log" => (0, 0, "logarithm"),
+        "ln" => (0, 0, "natural logarithm"),
+        "exp" => (0, 0, "exponential"),
+        "max" => (0, 0, "maximum"),
+        "min" => (0, 0, "minimum"),
+        "sup" => (0, 0, "supremum"),
+        "inf" => (0, 0, "infimum"),
+        "det" => (0, 0, "determinant"),
+        "gcd" => (0, 0, "greatest common divisor"),
 
         // Math.
         "frac" => (2, 0, "fraction"),
@@ -227,6 +275,17 @@ fn curated(name: &str) -> Option<Curated> {
         "SI" | "qty" => (2, 1, "quantity with a unit"),
         "si" => (1, 1, "unit"),
         "num" => (1, 1, "formatted number"),
+
+        // Environments that take an argument.
+        "minipage" => (1, 1, "boxed page fragment"),
+        "tabular" => (1, 1, "tabular material"),
+        "array" => (1, 1, "math array"),
+        "figure" | "figure*" => (0, 1, "figure float"),
+        "table" | "table*" => (0, 1, "table float"),
+        "theorem" | "lemma" | "proposition" | "corollary" | "definition" | "remark" | "example" => {
+            (0, 1, "theorem-like environment")
+        }
+        "proof" => (0, 1, "proof environment"),
 
         // Tables.
         "toprule" => (0, 1, "top rule"),
@@ -435,7 +494,10 @@ pub fn scan_definitions(text: &str, package: &str) -> Vec<Definition> {
                     },
                 );
             }
-            "NewDocumentCommand" | "RenewDocumentCommand" | "ProvideDocumentCommand" => {
+            "NewDocumentCommand"
+            | "RenewDocumentCommand"
+            | "ProvideDocumentCommand"
+            | "DeclareDocumentCommand" => {
                 let Some((name, after)) = command_name(&plain, i) else {
                     continue;
                 };
@@ -452,6 +514,39 @@ pub fn scan_definitions(text: &str, package: &str) -> Vec<Definition> {
                         package: package.to_string(),
                     },
                 );
+            }
+            "DeclareMathSymbol"
+            | "DeclareMathDelimiter"
+            | "DeclareMathAccent"
+            | "DeclareMathRadical" => {
+                if let Some((name, _)) = command_name(&plain, i) {
+                    push_unique(
+                        &mut definitions,
+                        &mut seen,
+                        Definition {
+                            name,
+                            kind: Kind::Command,
+                            mandatory: 0,
+                            optional: 0,
+                            package: package.to_string(),
+                        },
+                    );
+                }
+            }
+            "def" | "gdef" | "edef" | "xdef" => {
+                if let Some((name, after)) = command_name(&plain, i) {
+                    push_unique(
+                        &mut definitions,
+                        &mut seen,
+                        Definition {
+                            name,
+                            kind: Kind::Command,
+                            mandatory: def_arity(&plain, after),
+                            optional: 0,
+                            package: package.to_string(),
+                        },
+                    );
+                }
             }
             "DeclareMathOperator" => {
                 let mut after = skip_space(&plain, i);
@@ -494,7 +589,9 @@ pub fn scan_definitions(text: &str, package: &str) -> Vec<Definition> {
                     },
                 );
             }
-            "NewDocumentEnvironment" | "RenewDocumentEnvironment" => {
+            "NewDocumentEnvironment"
+            | "RenewDocumentEnvironment"
+            | "DeclareDocumentEnvironment" => {
                 let Some((name, after)) = group_at(&plain, i) else {
                     continue;
                 };
@@ -620,10 +717,10 @@ fn bracket_signature(text: &str, start: usize) -> (u8, u8) {
     else {
         return (0, 0);
     };
-    let mandatory = count.trim().parse::<u8>().unwrap_or(0);
+    let total = count.trim().parse::<u8>().unwrap_or(0);
     let after = skip_space(text, after);
     let optional = u8::from(text.as_bytes().get(after) == Some(&b'['));
-    (mandatory, optional)
+    (total.saturating_sub(optional), optional)
 }
 
 /// Count arguments in an xparse argument specification.
@@ -676,6 +773,30 @@ fn xparse_signature(spec: &str) -> (u8, u8) {
     (mandatory, optional)
 }
 
+/// Count `#1`..`#9` in a `\def` parameter text before its replacement.
+fn def_arity(text: &str, start: usize) -> u8 {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    let mut digits = [false; 10];
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'{' => break,
+            b'#' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() => {
+                digits[usize::from(bytes[i + 1] - b'0')] = true;
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    u8::try_from(digits.iter().skip(1).filter(|set| **set).count()).unwrap_or(9)
+}
+
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut slashes = 0usize;
@@ -716,6 +837,7 @@ mod tests {
         assert!(names.contains(&"frac"));
         assert!(names.contains(&"section"));
         assert!(names.contains(&"includegraphics"));
+        assert!(names.contains(&"infty"));
         let section = commands().find(|entry| entry.name == "section").unwrap();
         assert_eq!((section.mandatory, section.optional), (1, 1));
     }
@@ -731,7 +853,7 @@ mod tests {
         let text = "\\newcommand{\\vect}[2][x]{#1 #2}\n\\newcommand\\foo{bar}\n";
         let defs = scan_definitions(text, "project");
         assert_eq!(defs.len(), 2);
-        assert_eq!((defs[0].mandatory, defs[0].optional), (2, 1));
+        assert_eq!((defs[0].mandatory, defs[0].optional), (1, 1));
         assert_eq!(defs[1].name, "foo");
     }
 
@@ -740,6 +862,21 @@ mod tests {
         let text = "\\NewDocumentCommand{\\pair}{O{} m}{#1 #2}\n";
         let defs = scan_definitions(text, "project");
         assert_eq!((defs[0].mandatory, defs[0].optional), (1, 1));
+    }
+
+    #[test]
+    fn read_def_parameter_counts() {
+        let text = "\\def\\pair#1#2{#1#2}\n\\gdef\\none{x}\n";
+        let defs = scan_definitions(text, "project");
+        assert_eq!(defs[0].mandatory, 2);
+        assert_eq!(defs[1].mandatory, 0);
+    }
+
+    #[test]
+    fn scans_math_symbol_declarations() {
+        let text = "\\DeclareMathSymbol{\\infty}{\\mathord}{symbols}{\"31}\n";
+        let defs = scan_definitions(text, "project");
+        assert!(defs.iter().any(|entry| entry.name == "infty"));
     }
 
     #[test]

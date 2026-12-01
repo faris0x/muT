@@ -68,7 +68,7 @@ card once per session and keeps working either way.
 | `Shift` with movement | Extend selection |
 | `Enter` | New line, keeping the indentation; opens the body after `\begin{...}` |
 | `Tab` | Accept a completion, visit the next template stop, else four spaces |
-| `Esc` | Clear a selection; otherwise open Settings (editor) |
+| `Esc` | Close the completion popup, clear a selection, otherwise open Settings |
 | `Tab` / `Shift+Tab` in Settings | Next / previous tab |
 | `f` in the license | Switch between the summary and the full terms |
 | `Alt+L` | Open the licence |
@@ -86,8 +86,14 @@ appears as dim ghost text after the cursor. Tab accepts the selection or the
 ghost; Enter closes the popup and inserts a newline, never a completion. Inside
 a finished template, Tab walks the argument stops. Environments come plain and
 with a skeleton, the latter marked `*`; the skeleton fills in `\centering`,
-`\caption`, `\label` and list items where they belong. A blank line inside an
-environment shows its closing tag as ghost text. See `docs/completion.md`.
+`\caption`, `\label` and list items where they belong. See
+`docs/completion.md`.
+
+Delimiters pair as you type. `{` and `[` close themselves, `$` becomes inline
+math and a second `$` promotes the pair to display math, `\[` and `\(` open
+the matching display and inline math, and `\left(` supplies `\right)`.
+Typing a closing delimiter steps over the one already there. Pairing stays off
+inside comments, verbatim blocks and replaced selections.
 
 The editor opens any UTF-8 file. Arabic is shaped into its contextual forms and
 laid out with the Unicode bidi algorithm: runs are ordered visually while the

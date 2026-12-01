@@ -23,6 +23,7 @@ use crate::doc::complete;
 use crate::doc::cursor::Cursor;
 use crate::doc::history::{Edit, Group, History, Transaction};
 use crate::doc::outline::{self, OutlineItem};
+use crate::doc::pair;
 use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
@@ -397,6 +398,8 @@ pub struct App {
     pub completion_index: Arc<CompletionIndex>,
     completion_rx: Option<Receiver<CompletionIndex>>,
     completion_due: Option<Instant>,
+    /// A context the user closed with Esc; it stays shut until the next edit.
+    completion_dismissed: Option<complete::Context>,
     /// Character offsets still to visit after an accepted template.
     tab_stops: Vec<usize>,
     pub inspector: Inspector,
@@ -553,6 +556,7 @@ impl App {
             completion_index: Arc::new(CompletionIndex::baseline()),
             completion_rx: None,
             completion_due: None,
+            completion_dismissed: None,
             tab_stops: Vec::new(),
             inspector: Inspector::default(),
             focus: Focus::Editor,
@@ -1350,7 +1354,9 @@ impl App {
                         return;
                     }
                     KeyCode::Esc => {
+                        let dismissed = self.completion.as_ref().map(|state| state.context.clone());
                         self.completion = None;
+                        self.completion_dismissed = dismissed;
                         self.prepare();
                         self.dirty = true;
                         return;
@@ -1394,7 +1400,7 @@ impl App {
             && (key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT)
         {
             if let KeyCode::Char(ch) = key.code {
-                self.insert_text(&ch.to_string(), Group::Typing);
+                self.type_character(ch);
                 self.prepare();
                 self.dirty = true;
             }
@@ -1412,7 +1418,6 @@ impl App {
             .is_none_or(|ext| ext == "tex");
         self.syntax
             .prepare(&self.buffer, &self.theme, &theme_name, is_tex);
-        self.refresh_completion();
     }
 
     /// Recompute the popup for the cursor's context. Cheap enough for every
@@ -1427,6 +1432,10 @@ impl App {
             self.completion = None;
             return;
         };
+        if self.completion_dismissed.as_ref() == Some(&context) {
+            self.completion = None;
+            return;
+        }
         let items = complete::items(&self.completion_index, &context);
         if items.is_empty() {
             self.completion = None;
@@ -1449,22 +1458,13 @@ impl App {
 
     /// The dim suffix shown after the cursor.
     pub fn ghost_text(&self) -> Option<String> {
-        if let Some(state) = self.completion.as_ref() {
-            let item = state.items.get(state.selected)?;
-            let typed = match &state.context {
-                complete::Context::Command { prefix, .. } => format!("\\{prefix}"),
-                other => other.prefix().to_string(),
-            };
-            return item.ghost(&typed);
-        }
-        // A blank line inside an environment shows the tag that would close it.
-        if self.buffer.line_str(self.cursor.line).trim().is_empty() {
-            let at = self.cursor.char_index(&self.buffer);
-            if let Some(environment) = complete::open_environment(&self.buffer.text(), at) {
-                return Some(format!("\\end{{{environment}}}"));
-            }
-        }
-        None
+        let state = self.completion.as_ref()?;
+        let item = state.items.get(state.selected)?;
+        let typed = match &state.context {
+            complete::Context::Command { prefix, .. } => format!("\\{prefix}"),
+            other => other.prefix().to_string(),
+        };
+        item.ghost(&typed)
     }
 
     /// Ask for a fresh index, off the UI thread.
@@ -1521,8 +1521,6 @@ impl App {
             Ok(index) => {
                 self.completion_rx = None;
                 self.completion_index = Arc::new(index);
-                self.refresh_completion();
-                self.dirty = true;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => self.completion_rx = None,
@@ -1568,6 +1566,8 @@ impl App {
         );
         self.ensure_visible();
         self.schedule_build();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         self.dirty = true;
     }
 
@@ -1599,6 +1599,7 @@ impl App {
     }
 
     fn dispatch(&mut self, id: &str) {
+        self.completion = None;
         match id {
             commands::QUIT => self.running = false,
             commands::REDRAW => self.dirty = true,
@@ -2435,6 +2436,7 @@ impl App {
     /// A left click in the editor body places the cursor. The cell is mapped
     /// back through the wrapped and bidi-ordered row.
     fn handle_editor_click(&mut self, column: u16, row: u16) -> bool {
+        self.completion = None;
         if self.image.is_some()
             || self.overlay.is_some()
             || self.setup.is_some()
@@ -3642,6 +3644,8 @@ impl App {
         self.rebuild_wrap();
         self.ensure_visible();
         self.schedule_build();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         count
     }
 
@@ -3705,6 +3709,79 @@ impl App {
         self.ensure_visible();
         self.schedule_build();
         self.schedule_completion();
+        self.completion_dismissed = None;
+        self.refresh_completion();
+        self.dirty = true;
+    }
+
+    /// Type a character, pairing delimiters and stepping over closers.
+    fn type_character(&mut self, ch: char) {
+        if !matches!(ch, '$' | '{' | '}' | '[' | ']' | '(' | ')') {
+            self.insert_text(&ch.to_string(), Group::Typing);
+            return;
+        }
+        let line = self.buffer.line_str(self.cursor.line);
+        let chars: Vec<char> = line.chars().collect();
+        let col = self.cursor.col.min(chars.len());
+        let before: String = chars[..col].iter().collect();
+        let after: String = chars[col..].iter().collect();
+        let editable = pair::editable(&self.buffer.text(), self.cursor.char_index(&self.buffer));
+        let action = pair::typed(
+            ch,
+            &before,
+            &after,
+            editable,
+            self.selection_range().is_some(),
+        );
+        match action {
+            Some(pair::Action::Insert { text, cursor }) => {
+                self.insert_text_with_cursor(&text, Group::Typing, Some(cursor));
+            }
+            Some(pair::Action::Replace {
+                before,
+                after,
+                text,
+                cursor,
+            }) => self.replace_at_cursor(before, after, &text, cursor),
+            Some(pair::Action::StepOver(count)) => {
+                for _ in 0..count {
+                    self.cursor.move_right(&self.buffer);
+                }
+                self.goal = None;
+                self.ensure_visible();
+                self.completion_dismissed = None;
+                self.refresh_completion();
+                self.dirty = true;
+            }
+            None => self.insert_text(&ch.to_string(), Group::Typing),
+        }
+    }
+
+    /// Replace characters on either side of the cursor as one edit.
+    fn replace_at_cursor(&mut self, before: usize, after: usize, text: &str, cursor: usize) {
+        let before_cursor = self.cursor;
+        let at = self.cursor.char_index(&self.buffer);
+        let start = at.saturating_sub(before);
+        let end = (at + after).min(self.buffer.len_chars());
+        let removed = self.buffer.text_range(start, end);
+        self.buffer.remove(start, end);
+        self.buffer.insert(start, text);
+        self.cursor = self.cursor_at_char(start + cursor);
+        self.anchor = None;
+        self.record(
+            start,
+            removed,
+            text.to_string(),
+            before_cursor,
+            self.cursor,
+            Group::Typing,
+        );
+        self.goal = None;
+        self.ensure_visible();
+        self.schedule_build();
+        self.schedule_completion();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         self.dirty = true;
     }
 
@@ -3746,6 +3823,8 @@ impl App {
         self.goal = None;
         self.ensure_visible();
         self.schedule_build();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         self.dirty = true;
         true
     }
@@ -3790,6 +3869,8 @@ impl App {
         self.goal = None;
         self.ensure_visible();
         self.schedule_build();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         self.dirty = true;
     }
 
@@ -3818,6 +3899,8 @@ impl App {
         self.record(at, removed, String::new(), cursor, cursor, Group::Delete);
         self.ensure_visible();
         self.schedule_build();
+        self.completion_dismissed = None;
+        self.refresh_completion();
         self.dirty = true;
     }
 
@@ -3892,6 +3975,8 @@ impl App {
                 self.rebuild_wrap();
                 self.ensure_visible();
                 self.schedule_build();
+                self.completion_dismissed = None;
+                self.refresh_completion();
                 self.set_message("Undo");
             }
             None => self.set_message("Nothing to undo"),
@@ -3908,6 +3993,8 @@ impl App {
                 self.rebuild_wrap();
                 self.ensure_visible();
                 self.schedule_build();
+                self.completion_dismissed = None;
+                self.refresh_completion();
                 self.set_message("Redo");
             }
             None => self.set_message("Nothing to redo"),
@@ -5690,7 +5777,7 @@ mod tests {
         app.completion_index = Arc::new(index);
         app.buffer = Buffer::from_text("\\ref{sec:");
         app.cursor = Cursor { line: 0, col: 9 };
-        app.prepare();
+        app.refresh_completion();
         assert!(app.completion.is_some());
         app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.buffer.line_str(0), "\\ref{sec:intro}");
@@ -5704,5 +5791,89 @@ mod tests {
         let text = app.buffer.text();
         assert!(text.contains("\\item "));
         assert!(text.trim_end().ends_with("\\end{itemize}"));
+    }
+    #[test]
+    fn esc_closes_the_popup_and_keeps_it_closed() {
+        let mut app = app();
+        typed(&mut app, "\\sec");
+        assert!(app.completion.is_some());
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.completion.is_none());
+        app.prepare();
+        assert!(app.completion.is_none());
+        typed(&mut app, "t");
+        assert!(app.completion.is_some());
+    }
+
+    #[test]
+    fn arrow_navigation_closes_the_popup_without_reopening_it() {
+        let mut app = app();
+        typed(&mut app, "\\sec");
+        assert!(app.completion.is_some());
+        app.handle_key(key(KeyCode::Left));
+        assert!(app.completion.is_none());
+        app.prepare();
+        assert!(app.completion.is_none());
+    }
+
+    #[test]
+    fn math_symbols_complete() {
+        let mut app = app();
+        typed(&mut app, "\\inf");
+        let labels: Vec<&str> = app
+            .completion
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert!(labels.contains(&"\\infty"));
+    }
+
+    #[test]
+    fn braces_pair_and_close() {
+        let mut app = app();
+        typed(&mut app, "{");
+        assert_eq!(app.buffer.text(), "{}");
+        assert_eq!(app.cursor.col, 1);
+        typed(&mut app, "}");
+        assert_eq!(app.buffer.text(), "{}");
+        assert_eq!(app.cursor.col, 2);
+    }
+
+    #[test]
+    fn dollars_become_display_math() {
+        let mut app = app();
+        typed(&mut app, "$");
+        assert_eq!(app.buffer.text(), "$$");
+        assert_eq!(app.cursor.col, 1);
+        typed(&mut app, "$");
+        assert_eq!(app.buffer.text(), "$$$$");
+        assert_eq!(app.cursor.col, 2);
+    }
+
+    #[test]
+    fn display_math_delimiters_pair() {
+        let mut app = app();
+        typed(&mut app, "\\[");
+        assert_eq!(app.buffer.text(), "\\[\\]");
+        assert_eq!(app.cursor.col, 2);
+    }
+
+    #[test]
+    fn left_and_right_pair() {
+        let mut app = app();
+        typed(&mut app, "\\left(");
+        assert_eq!(app.buffer.text(), "\\left(\\right)");
+        assert_eq!(app.cursor.col, 6);
+    }
+
+    #[test]
+    fn comments_do_not_pair() {
+        let mut app = app();
+        typed(&mut app, "text % ");
+        typed(&mut app, "{");
+        assert_eq!(app.buffer.text(), "text % {");
     }
 }

@@ -12,7 +12,13 @@
 | inside `\input{`, `\include{`, `\includegraphics{` | project files and images |
 | inside `\bibliographystyle{` | bibliography styles |
 
-Text arguments are left alone. There is no generic word completion.
+Text arguments are left alone. Symbol declarations (`\DeclareMathSymbol` and
+friends) enter the index with the rest of the kernel, so `\infty`, `\nabla`
+and `\partial` complete alongside `\inf`. The index also reads `\def`
+parameter text, so a command defined as `\def\pair#1#2{...}` reports two
+arguments.
+
+There is no generic word completion.
 
 ## Where the index comes from
 
@@ -62,12 +68,26 @@ tables, or an `\item` for lists, and Tab stops for the body, caption and
 label.
 
 Enter after `\begin{itemize}` opens the body with an `\item` and writes the
-matching `\end{itemize}`. A blank line inside an open environment shows the
-closing tag as ghost text.
+matching `\end{itemize}`. There is no ambient closing-tag ghost; the closing
+tag is inserted when the environment is opened.
+
+## Delimiters
+
+Typing an opener inserts its partner and leaves the cursor between:
+
+- `{` becomes `{}`.
+- `[` becomes `[]`.
+- `$` becomes `$|$`; a second `$` promotes the pair to `$$|$$`.
+- `\[` becomes `\[\]`, and `\(` becomes `\(\)`.
+- `\left(` becomes `\left(|\right)`, with the same for brackets and braces.
+
+Typing a closing delimiter moves over the one already present. Pairing is off
+inside comments, verbatim blocks and when typing replaces a selection.
 
 ## Keys
 
 - `Tab`: accept the selected item or the ghost, then visit template stops.
 - `Up` / `Down`: move the popup selection.
 - `Enter`: close the popup and insert a newline. It never accepts an item.
-- `Esc`: close the popup before opening Settings.
+- `Esc`: close the popup before opening Settings. It stays closed until the
+  next edit.

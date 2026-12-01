@@ -20,6 +20,7 @@ import sys
 
 FILES = [
     "latex.ltx",
+    "fontmath.ltx",
     "article.cls",
     "report.cls",
     "book.cls",
@@ -62,6 +63,13 @@ FILES = [
     "listings.sty",
     "minted.sty",
     "fontspec.sty",
+    "amssymb.sty",
+    "amsfonts.sty",
+    "latexsym.sty",
+    "mathrsfs.sty",
+    "bm.sty",
+    "stmaryrd.sty",
+    "textcomp.sty",
     "unicode-math.sty",
     "polyglossia.sty",
     "babel.sty",
@@ -74,6 +82,7 @@ FILES = [
     "tcolorbox.sty",
     "algorithm2e.sty",
     "algorithmicx.sty",
+    "algpseudocode.sty",
     "algpseudocode.sty",
     "csquotes.sty",
     "etoolbox.sty",
@@ -145,9 +154,24 @@ DEFINERS = (
     "providecommand",
     "DeclareRobustCommand",
 )
-NEW_DOC = ("NewDocumentCommand", "RenewDocumentCommand", "ProvideDocumentCommand")
+NEW_DOC = (
+    "NewDocumentCommand",
+    "RenewDocumentCommand",
+    "ProvideDocumentCommand",
+    "DeclareDocumentCommand",
+)
+SYMBOL_DECLS = (
+    "DeclareMathSymbol",
+    "DeclareMathDelimiter",
+    "DeclareMathAccent",
+    "DeclareMathRadical",
+)
 ENVS = ("newenvironment", "renewenvironment")
-NEW_DOC_ENVS = ("NewDocumentEnvironment", "RenewDocumentEnvironment")
+NEW_DOC_ENVS = (
+    "NewDocumentEnvironment",
+    "RenewDocumentEnvironment",
+    "DeclareDocumentEnvironment",
+)
 TEX_DEFS = ("def", "gdef", "edef", "xdef")
 
 CONTROL = re.compile(r"\\([A-Za-z]+)")
@@ -267,6 +291,28 @@ def xparse_args(spec: str) -> tuple[int, int]:
     return mandatory, optional
 
 
+def def_arity(text: str, i: int) -> int:
+    """Count #1..#9 in a \\def's parameter text before its replacement."""
+    digits: set[int] = set()
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "%":
+            while i < len(text) and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "{":
+            break
+        if ch == "#" and i + 1 < len(text) and text[i + 1].isdigit():
+            digits.add(int(text[i + 1]))
+            i += 2
+            continue
+        i += 1
+    return min(9, max(digits, default=0))
+
+
 def scan_file(path: str, package: str) -> list[tuple[str, str, int, int]]:
     try:
         raw = open(path, encoding="utf-8", errors="replace").read()
@@ -304,6 +350,7 @@ def scan_file(path: str, package: str) -> list[tuple[str, str, int, int]]:
                 k = skip_space(text, j)
                 if k < len(text) and text[k] == "[":
                     optional = 1
+                    mandatory = max(0, mandatory - 1)
             add("c", name, mandatory, optional)
         elif word in NEW_DOC:
             name, i = read_command_name(text, i)
@@ -315,6 +362,10 @@ def scan_file(path: str, package: str) -> list[tuple[str, str, int, int]]:
                 continue
             mandatory, optional = xparse_args(spec)
             add("c", name, mandatory, optional)
+        elif word in SYMBOL_DECLS:
+            name, _ = read_command_name(text, i)
+            if name:
+                add("c", name, 0, 0)
         elif word == "DeclareMathOperator":
             i = skip_space(text, i)
             if i < len(text) and text[i] == "*":
@@ -338,6 +389,7 @@ def scan_file(path: str, package: str) -> list[tuple[str, str, int, int]]:
                 k = skip_space(text, j)
                 if k < len(text) and text[k] == "[":
                     optional = 1
+                    mandatory = max(0, mandatory - 1)
             add("e", name.strip(), mandatory, optional)
         elif word in NEW_DOC_ENVS:
             name, i = read_group(text, i)
@@ -351,7 +403,7 @@ def scan_file(path: str, package: str) -> list[tuple[str, str, int, int]]:
             if i < len(text) and text[i] == "\\":
                 m2 = CONTROL.match(text, i)
                 if m2:
-                    add("c", m2.group(1), 0, 0)
+                    add("c", m2.group(1), def_arity(text, m2.end()), 0)
     return found
 
 
