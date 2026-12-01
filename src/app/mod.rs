@@ -127,6 +127,7 @@ pub struct DirtyState {
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
     Overwrite(PathBuf),
+    Delete(PathBuf),
 }
 
 #[derive(Debug, Clone)]
@@ -1916,6 +1917,7 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn file_action(&mut self, key: KeyCode) -> bool {
         let Some(entry) = self.workspace.selected_entry().cloned() else {
             return false;
@@ -1951,6 +1953,65 @@ impl App {
             }
             KeyCode::Char('f') => {
                 self.open_prompt(PromptAction::FileFilter, "Filter: ");
+                true
+            }
+            KeyCode::Char('n') => {
+                let directory = if entry.is_dir {
+                    entry.path.clone()
+                } else {
+                    entry
+                        .path
+                        .parent()
+                        .map_or_else(|| entry.path.clone(), Path::to_path_buf)
+                };
+                self.open_file_dialog_at(
+                    FileMode::NewFile,
+                    directory,
+                    "untitled.tex".to_string(),
+                    None,
+                );
+                true
+            }
+            KeyCode::Char('N') => {
+                let directory = if entry.is_dir {
+                    entry.path.clone()
+                } else {
+                    entry
+                        .path
+                        .parent()
+                        .map_or_else(|| entry.path.clone(), Path::to_path_buf)
+                };
+                self.open_file_dialog_at(
+                    FileMode::NewFolder,
+                    directory,
+                    "untitled".to_string(),
+                    None,
+                );
+                true
+            }
+            KeyCode::F(2) => {
+                self.overlay = Some(Overlay::FileDialog(FileDialogState::for_rename(
+                    &entry.path,
+                )));
+                self.dirty = true;
+                true
+            }
+            KeyCode::Delete => {
+                self.overlay = Some(Overlay::Confirm(ConfirmState {
+                    subject: format!("Delete {}?", entry.path.display()),
+                    detail: "This cannot be undone.".to_string(),
+                    action: ConfirmAction::Delete(entry.path.clone()),
+                    return_to: None,
+                }));
+                self.dirty = true;
+                true
+            }
+            KeyCode::Char('d') => {
+                if entry.is_dir {
+                    self.set_message("Duplicate works on files");
+                } else {
+                    self.duplicate_path(&entry.path);
+                }
                 true
             }
             KeyCode::Right => {
@@ -3204,7 +3265,14 @@ impl App {
                             state.directory = path;
                             state.input.clear();
                             state.refresh();
-                        } else if state.mode == FileMode::SaveAs && !state.input_is_simple() {
+                        } else if matches!(
+                            state.mode,
+                            FileMode::SaveAs
+                                | FileMode::NewFile
+                                | FileMode::NewFolder
+                                | FileMode::Rename
+                        ) && !state.input_is_simple()
+                        {
                             self.set_message("Use a name without path separators");
                         } else {
                             file_choice = Some((state.mode, path, state.clone()));
@@ -3341,11 +3409,19 @@ impl App {
                         self.save_buffer_to(&path);
                     }
                 }
+                FileMode::NewFile => self.create_file(&path),
+                FileMode::NewFolder => self.create_folder(&path),
+                FileMode::Rename => {
+                    if let Some(source) = dialog.source {
+                        self.rename_path(&source, &path);
+                    }
+                }
             }
         }
         if let Some(action) = confirm_action {
             match action {
                 ConfirmAction::Overwrite(path) => self.save_buffer_to(&path),
+                ConfirmAction::Delete(path) => self.delete_path(&path),
             }
         }
         if refresh {
@@ -4696,14 +4772,141 @@ impl App {
         let current = self.buffer.path().map(PathBuf::from);
         let directory = fileops::directory_for(current.as_deref(), self.workspace.root());
         let input = match mode {
-            FileMode::Open => String::new(),
+            FileMode::Open | FileMode::Rename => String::new(),
             FileMode::SaveAs => fileops::default_name(current.as_deref()),
+            FileMode::NewFile => "untitled.tex".to_string(),
+            FileMode::NewFolder => "untitled".to_string(),
         };
+        self.open_file_dialog_at(mode, directory, input, current);
+    }
+
+    fn open_file_dialog_at(
+        &mut self,
+        mode: FileMode,
+        directory: PathBuf,
+        input: String,
+        source: Option<PathBuf>,
+    ) {
         self.completion = None;
-        self.overlay = Some(Overlay::FileDialog(FileDialogState::new(
-            mode, directory, input,
-        )));
+        let mut dialog = FileDialogState::new(mode, directory, input);
+        dialog.source = source;
+        self.overlay = Some(Overlay::FileDialog(dialog));
         self.dirty = true;
+    }
+
+    fn create_file(&mut self, path: &Path) {
+        if path.exists() {
+            self.set_message(format!("{} already exists", path.display()));
+            return;
+        }
+        match std::fs::write(path, b"") {
+            Ok(()) => {
+                self.workspace.refresh();
+                self.workspace.expand_to(path);
+                self.open_document(path, None);
+                self.rebuild_outline();
+                self.set_message(format!("Created {}", path.display()));
+            }
+            Err(error) => self.set_message(format!("Cannot create {}: {error}", path.display())),
+        }
+    }
+
+    fn create_folder(&mut self, path: &Path) {
+        if path.exists() {
+            self.set_message(format!("{} already exists", path.display()));
+            return;
+        }
+        match std::fs::create_dir(path) {
+            Ok(()) => {
+                self.workspace.refresh();
+                self.workspace.expand_to(path);
+                self.set_message(format!("Created {}", path.display()));
+            }
+            Err(error) => self.set_message(format!("Cannot create {}: {error}", path.display())),
+        }
+    }
+
+    fn duplicate_path(&mut self, path: &Path) {
+        let target = fileops::unique_path(path);
+        match std::fs::copy(path, &target) {
+            Ok(_) => {
+                self.workspace.refresh();
+                self.workspace.expand_to(&target);
+                self.set_message(format!("Copied to {}", target.display()));
+            }
+            Err(error) => self.set_message(format!("Cannot copy: {error}")),
+        }
+    }
+
+    fn rename_path(&mut self, from: &Path, to: &Path) {
+        if from == to {
+            return;
+        }
+        if to.exists() {
+            self.set_message(format!("{} already exists", to.display()));
+            return;
+        }
+        if let Err(error) = std::fs::rename(from, to) {
+            self.set_message(format!("Cannot rename: {error}"));
+            return;
+        }
+        if let Some(path) = self.buffer.path().map(PathBuf::from) {
+            if let Some(new) = repath(&path, from, to) {
+                self.buffer.set_path(Some(new.clone()));
+                self.active_stamp = stamp(&new);
+            }
+        }
+        for document in &mut self.buffers {
+            if let Some(path) = document.buffer.path().map(PathBuf::from) {
+                if let Some(new) = repath(&path, from, to) {
+                    document.buffer.set_path(Some(new.clone()));
+                    document.stamp = stamp(&new);
+                }
+            }
+        }
+        recovery::remove_tree(&self.recovery_dir(), from);
+        save::remove_backups(from);
+        self.workspace.refresh();
+        self.workspace.expand_to(to);
+        self.rebuild_outline();
+        self.save_session();
+        self.request_git_status();
+        self.request_gutter();
+        self.schedule_failure_safety();
+        self.set_message(format!("Renamed to {}", to.display()));
+    }
+
+    fn delete_path(&mut self, path: &Path) {
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        if let Err(error) = result {
+            self.set_message(format!("Cannot delete {}: {error}", path.display()));
+            return;
+        }
+        while self
+            .buffer
+            .path()
+            .is_some_and(|active| active.starts_with(path))
+        {
+            self.finish_close();
+        }
+        self.buffers.retain(|document| {
+            !document
+                .buffer
+                .path()
+                .is_some_and(|file| file.starts_with(path))
+        });
+        recovery::remove_tree(&self.recovery_dir(), path);
+        save::remove_backups(path);
+        self.workspace.refresh();
+        self.rebuild_outline();
+        self.save_session();
+        self.request_git_status();
+        self.request_gutter();
+        self.set_message(format!("Deleted {}", path.display()));
     }
 
     /// Write the active buffer to `path` and adopt it as the buffer's file.
@@ -5306,6 +5509,10 @@ fn session_key(target: &std::path::Path) -> PathBuf {
         .or_else(|| target.is_dir().then(|| target.to_path_buf()))
         .or_else(|| target.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn repath(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    path.strip_prefix(from).ok().map(|rest| to.join(rest))
 }
 
 fn snapshot_of(buffer: &Buffer, cursor: Cursor, scroll: usize, anchor: Option<Cursor>) -> Snapshot {
@@ -6948,6 +7155,91 @@ mod tests {
         assert_eq!(app.buffer.path(), Some(path.as_path()));
         assert!(app.buffer.modified());
         let _ = recovery::list(&store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn new_file_dialog_creates_and_opens() {
+        let dir = std::env::temp_dir().join(format!("mut-new-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = app();
+        app.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            FileMode::NewFile,
+            dir.clone(),
+            "new.tex".to_string(),
+        )));
+        app.handle_key(key(KeyCode::Enter));
+        let path = dir.join("new.tex");
+        assert!(path.is_file());
+        assert_eq!(app.buffer.path(), Some(path.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_folder_dialog_creates_a_directory() {
+        let dir = std::env::temp_dir().join(format!("mut-new-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = app();
+        app.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            FileMode::NewFolder,
+            dir.clone(),
+            "chapters".to_string(),
+        )));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(dir.join("chapters").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_dialog_moves_the_file() {
+        let dir = std::env::temp_dir().join(format!("mut-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.tex");
+        std::fs::write(&path, "x").unwrap();
+        let mut app = app();
+        app.buffer = Buffer::from_text("x");
+        app.buffer.set_path(Some(path.clone()));
+        let mut dialog = FileDialogState::for_rename(&path);
+        dialog.input = "new.tex".to_string();
+        app.overlay = Some(Overlay::FileDialog(dialog));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!path.exists());
+        assert!(dir.join("new.tex").is_file());
+        assert_eq!(app.buffer.path(), Some(dir.join("new.tex").as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_confirmation_removes_the_file() {
+        let dir = std::env::temp_dir().join(format!("mut-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.tex");
+        std::fs::write(&path, "x").unwrap();
+        let mut app = app();
+        app.overlay = Some(Overlay::Confirm(ConfirmState {
+            subject: "Delete?".to_string(),
+            detail: String::new(),
+            action: ConfirmAction::Delete(path.clone()),
+            return_to: None,
+        }));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_uses_a_copy_name() {
+        let dir = std::env::temp_dir().join(format!("mut-duplicate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "x").unwrap();
+        let mut app = app();
+        app.duplicate_path(&path);
+        assert!(dir.join("paper copy.tex").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -94,6 +94,10 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &FileDialogState)
     let footer = match state.mode {
         FileMode::SaveAs => " Enter save   Tab complete   ← parent   Esc cancel",
         FileMode::Open => " Enter open   Tab complete   ← parent   Esc cancel",
+        FileMode::NewFile | FileMode::NewFolder => {
+            " Enter create   Tab complete   ← parent   Esc cancel"
+        }
+        FileMode::Rename => " Enter rename   Tab complete   ← parent   Esc cancel",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -110,5 +114,8 @@ fn marker(mode: FileMode) -> &'static str {
     match mode {
         FileMode::SaveAs => "save as: ",
         FileMode::Open => "open: ",
+        FileMode::NewFile => "new file: ",
+        FileMode::NewFolder => "new folder: ",
+        FileMode::Rename => "rename: ",
     }
 }

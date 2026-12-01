@@ -72,7 +72,17 @@ pub fn hint_groups(app: &App) -> Vec<&'static str> {
             "i invert",
             "Esc",
         ],
-        InspectorTab::Files => vec!["Enter open", "r root", "f filter", "Esc editor"],
+        InspectorTab::Files => vec![
+            "Enter open",
+            "n new",
+            "N folder",
+            "F2 rename",
+            "Del delete",
+            "d copy",
+            "r root",
+            "f filter",
+            "Esc editor",
+        ],
         InspectorTab::Git => vec![
             "Enter diff",
             "s stage",

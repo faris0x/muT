@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 pub enum FileMode {
     Open,
     SaveAs,
+    NewFile,
+    NewFolder,
+    Rename,
 }
 
 impl FileMode {
@@ -20,6 +23,9 @@ impl FileMode {
         match self {
             Self::Open => " Open ",
             Self::SaveAs => " Save as ",
+            Self::NewFile => " New file ",
+            Self::NewFolder => " New folder ",
+            Self::Rename => " Rename ",
         }
     }
 }
@@ -38,7 +44,9 @@ pub struct FileDialogState {
     pub input: String,
     pub entries: Vec<FileEntry>,
     pub selected: usize,
-    /// A prefilled Save As name is replaced by the first typed character.
+    /// The original path for Rename.
+    pub source: Option<PathBuf>,
+    /// A prefilled name is replaced by the first typed character.
     pub replace_on_type: bool,
 }
 
@@ -55,9 +63,23 @@ impl FileDialogState {
             input,
             entries: Vec::new(),
             selected: 0,
+            source: None,
             replace_on_type,
         };
         state.refresh();
+        state
+    }
+
+    pub fn for_rename(path: &Path) -> Self {
+        let directory = path
+            .parent()
+            .map_or_else(|| PathBuf::from("."), std::path::Path::to_path_buf);
+        let input = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut state = Self::new(FileMode::Rename, directory, input);
+        state.source = Some(path.to_path_buf());
         state
     }
 
@@ -184,6 +206,36 @@ impl FileDialogState {
             && input != "."
             && input != ".."
     }
+}
+
+/// `name copy.ext`, then `name copy 2.ext`, and so on.
+pub fn unique_path(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned());
+    let extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy().into_owned());
+    let base = stem.unwrap_or_else(|| "copy".to_string());
+    for index in 1..10_000 {
+        let name = if index == 1 {
+            format!("{base} copy")
+        } else {
+            format!("{base} copy {index}")
+        };
+        let candidate = match &extension {
+            Some(extension) => parent.join(format!("{name}.{extension}")),
+            None => parent.join(name),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
 }
 
 pub fn directory_for(current: Option<&Path>, workspace: &Path) -> PathBuf {

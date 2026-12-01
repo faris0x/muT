@@ -115,6 +115,28 @@ pub fn remove_path(directory: &Path, path: &Path) {
     let _ = std::fs::remove_file(directory.join(format!("{:016x}.json", hash_path(path))));
 }
 
+pub fn remove_tree(directory: &Path, path: &Path) {
+    let Ok(read) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let file = entry.path();
+        let Ok(bytes) = std::fs::read(&file) else {
+            continue;
+        };
+        let Ok(snapshot) = serde_json::from_slice::<Snapshot>(&bytes) else {
+            continue;
+        };
+        if snapshot
+            .path
+            .as_deref()
+            .is_some_and(|snapshot_path| snapshot_path.starts_with(path))
+        {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
 pub fn remove_all(directory: &Path) {
     let _ = std::fs::remove_dir_all(directory);
 }

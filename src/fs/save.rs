@@ -112,6 +112,14 @@ fn prune(directory: &Path, keep: usize) {
     }
 }
 
+/// Remove the backup directory for a path after a delete.
+pub fn remove_backups(path: &Path) {
+    let directory = paths::cache_dir()
+        .join("backups")
+        .join(format!("{:016x}", hash_path(path)));
+    let _ = fs::remove_dir_all(directory);
+}
+
 pub fn hash_path(path: &Path) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in path.to_string_lossy().as_bytes() {
