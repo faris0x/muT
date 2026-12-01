@@ -203,6 +203,186 @@ pub fn detect(line: &str, col: usize) -> Option<Context> {
     }
 }
 
+/// Whether the cursor sits inside math, for ranking the popup.
+#[allow(clippy::too_many_lines)]
+pub fn math_at(text: &str, char_index: usize) -> bool {
+    const IGNORED: [&str; 5] = ["verbatim", "verbatim*", "lstlisting", "minted", "comment"];
+    const MATH_ENVS: [&str; 28] = [
+        "equation",
+        "equation*",
+        "align",
+        "align*",
+        "gather",
+        "gather*",
+        "multline",
+        "multline*",
+        "eqnarray",
+        "eqnarray*",
+        "displaymath",
+        "math",
+        "flalign",
+        "flalign*",
+        "alignat",
+        "alignat*",
+        "split",
+        "cases",
+        "matrix",
+        "pmatrix",
+        "bmatrix",
+        "vmatrix",
+        "Vmatrix",
+        "smallmatrix",
+        "array",
+        "subequations",
+        "dmath",
+        "dgroup",
+    ];
+    let bytes = text.as_bytes();
+    let limit = text
+        .char_indices()
+        .nth(char_index)
+        .map_or(bytes.len(), |(index, _)| index);
+    let mut inline = false;
+    let mut display = false;
+    let mut environments: Vec<String> = Vec::new();
+    let mut verbatim: Option<String> = None;
+    let mut i = 0;
+
+    while i < limit {
+        if let Some(name) = verbatim.as_ref() {
+            let needle = format!("\\end{{{name}}}");
+            if let Some(offset) = text[i..limit].find(&needle) {
+                i += offset + needle.len();
+                verbatim = None;
+                continue;
+            }
+            return false;
+        }
+        if bytes[i] == b'%' && !byte_escaped(bytes, i) {
+            while i < limit && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let run = bytes[i..limit]
+                .iter()
+                .take_while(|byte| **byte == b'$')
+                .count();
+            if run >= 2 {
+                display = !display;
+                i += run;
+            } else {
+                inline = !inline;
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            let next = bytes.get(i + 1).copied();
+            match next {
+                Some(b'[') => {
+                    display = true;
+                    i += 2;
+                    continue;
+                }
+                Some(b']') => {
+                    display = false;
+                    i += 2;
+                    continue;
+                }
+                Some(b'(') => {
+                    inline = true;
+                    i += 2;
+                    continue;
+                }
+                Some(b')') => {
+                    inline = false;
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+            if let Some((word, after)) = control_word(text, i) {
+                if matches!(word.as_str(), "begin" | "end") {
+                    if let Some((name, after_group)) = braced_at(text, after) {
+                        let name = name.trim().to_string();
+                        if word == "begin" {
+                            if IGNORED.contains(&name.as_str()) {
+                                verbatim = Some(name);
+                            } else if MATH_ENVS.contains(&name.as_str()) {
+                                environments.push(name);
+                            }
+                        } else if let Some(index) =
+                            environments.iter().rposition(|open| open == &name)
+                        {
+                            environments.remove(index);
+                        }
+                        i = after_group;
+                        continue;
+                    }
+                }
+                i = after;
+                continue;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    inline || display || !environments.is_empty()
+}
+
+fn control_word(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    (i > start + 1).then(|| (text[start + 1..i].to_string(), i))
+}
+
+fn braced_at(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' => {
+                j += 2;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((text[i + 1..j].to_string(), j + 1));
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn byte_escaped(bytes: &[u8], index: usize) -> bool {
+    let mut count = 0;
+    let mut i = index;
+    while i > 0 && bytes[i - 1] == b'\\' {
+        count += 1;
+        i -= 1;
+    }
+    count % 2 == 1
+}
+
 fn is_citation(name: &str) -> bool {
     matches!(
         name,
@@ -358,8 +538,13 @@ fn escaped(chars: &[char], index: usize) -> bool {
 
 /// Build the popup's items for a context.
 pub fn items(index: &CompletionIndex, context: &Context) -> Vec<Item> {
+    items_in(index, context, false)
+}
+
+/// Build the popup's items, with the cursor's math context for ranking.
+pub fn items_in(index: &CompletionIndex, context: &Context, math: bool) -> Vec<Item> {
     match context {
-        Context::Command { prefix, .. } => command_items(index, prefix),
+        Context::Command { prefix, .. } => command_items(index, prefix, math),
         Context::Environment {
             prefix, closing, ..
         } => environment_items(index, prefix, *closing),
@@ -427,40 +612,115 @@ fn braced(mut items: Vec<Item>) -> Vec<Item> {
     items
 }
 
-fn command_items(index: &CompletionIndex, prefix: &str) -> Vec<Item> {
+fn command_items(index: &CompletionIndex, prefix: &str, math: bool) -> Vec<Item> {
     let mut definitions: Vec<&Definition> = index
         .commands
         .iter()
         .filter(|definition| definition.name.starts_with(prefix))
         .collect();
-    definitions.sort_by_key(|definition| {
-        (
-            knowledge::describe(&definition.name).is_empty(),
-            definition.name.len(),
-            definition.name.clone(),
-        )
+    definitions.sort_by(|left, right| {
+        command_score(index, right, math)
+            .cmp(&command_score(index, left, math))
+            .then_with(|| left.name.cmp(&right.name))
     });
     definitions
         .into_iter()
         .take(MAX_ITEMS)
-        .map(command_item)
+        .filter_map(|definition| command_candidate(definition, prefix))
         .collect()
+}
+
+/// The popup hides the command you have already typed. A template that adds
+/// something, such as `\frac{}{}` or `\sum_{}^{}`, stays and is labelled
+/// with its insertion.
+fn command_candidate(definition: &Definition, prefix: &str) -> Option<Item> {
+    let mut item = command_item(definition);
+    if definition.name != prefix {
+        return Some(item);
+    }
+    if item.insert == item.label {
+        return None;
+    }
+    item.label.clone_from(&item.insert);
+    item.detail = format!("{} · template", item.detail);
+    Some(item)
+}
+
+fn command_score(index: &CompletionIndex, definition: &Definition, math: bool) -> i32 {
+    let mut score = i32::try_from(knowledge::popularity(&definition.name)).unwrap_or(0);
+    score += i32::try_from(
+        index
+            .usage
+            .get(&definition.name)
+            .copied()
+            .unwrap_or(0)
+            .min(10),
+    )
+    .unwrap_or(0)
+        * 12;
+    if index.loaded.contains(&definition.package) {
+        score += 15;
+    }
+    if definition.package == "project" {
+        score += 20;
+    }
+    let mathy = knowledge::is_math(&definition.name) || is_math_package(&definition.package);
+    if math && mathy {
+        score += 30;
+    } else if !math && !mathy {
+        score += 5;
+    }
+    if !knowledge::describe(&definition.name).is_empty() {
+        score += 5;
+    }
+    score - i32::try_from(definition.name.chars().count()).unwrap_or(0)
+}
+
+fn is_math_package(package: &str) -> bool {
+    matches!(
+        package,
+        "fontmath"
+            | "amsmath"
+            | "amssymb"
+            | "amsfonts"
+            | "mathtools"
+            | "physics"
+            | "unicode-math"
+            | "stmaryrd"
+            | "mathrsfs"
+            | "bm"
+    )
 }
 
 fn command_item(definition: &Definition) -> Item {
     let mut insert = format!("\\{}", definition.name);
     let mut tab_stops = Vec::new();
-    if definition.optional > 0 && knowledge::optional_template(&definition.name) {
+    if let Some((lower, upper)) = knowledge::scripts(&definition.name) {
+        if lower {
+            insert.push_str("_{}");
+            tab_stops.push(insert.chars().count() - 1);
+        }
+        if upper {
+            insert.push_str("^{}");
+            tab_stops.push(insert.chars().count() - 1);
+        }
+    } else if definition.optional > 0 && knowledge::optional_template(&definition.name) {
         for _ in 0..definition.optional {
             insert.push('[');
             tab_stops.push(insert.chars().count());
             insert.push(']');
         }
-    }
-    for _ in 0..definition.mandatory {
-        insert.push('{');
-        tab_stops.push(insert.chars().count());
-        insert.push('}');
+        for _ in 0..definition.mandatory {
+            insert.push('{');
+            tab_stops.push(insert.chars().count());
+            insert.push('}');
+        }
+    } else if knowledge::scripts(&definition.name).is_none() {
+        for _ in 0..definition.mandatory {
+            insert.push('{');
+            tab_stops.push(insert.chars().count());
+            insert.push('}');
+        }
     }
     let description = knowledge::describe(&definition.name);
     let detail = if description.is_empty() {
@@ -714,6 +974,60 @@ mod tests {
     }
 
     #[test]
+    fn exact_commands_are_hidden_and_symbols_win() {
+        let index = CompletionIndex::baseline();
+        let context = Context::Command {
+            prefix: "inf".into(),
+            start: 0,
+        };
+        let found = items(&index, &context);
+        assert!(!found.iter().any(|item| item.label == "\\inf"));
+        assert_eq!(found[0].label, "\\infty");
+        assert!(found.iter().any(|item| item.label == "\\inf_{}"));
+    }
+
+    #[test]
+    fn big_operators_get_script_templates() {
+        let index = CompletionIndex::baseline();
+        let context = Context::Command {
+            prefix: "sum".into(),
+            start: 0,
+        };
+        let found = items(&index, &context);
+        let sum = found
+            .iter()
+            .find(|item| item.label == "\\sum_{}^{}")
+            .expect("sum template");
+        assert_eq!(sum.insert, "\\sum_{}^{}");
+        assert_eq!(sum.tab_stops, vec![6, 9]);
+        assert!(!found.iter().any(|item| item.label == "\\sum"));
+    }
+
+    #[test]
+    fn usage_and_math_context_raise_the_score() {
+        let mut index = CompletionIndex::baseline();
+        let math = Definition {
+            name: "zzmath".into(),
+            kind: crate::tex::knowledge::Kind::Command,
+            mandatory: 0,
+            optional: 0,
+            package: "fontmath".into(),
+        };
+        let text = Definition {
+            name: "zztext".into(),
+            kind: crate::tex::knowledge::Kind::Command,
+            mandatory: 0,
+            optional: 0,
+            package: "latex".into(),
+        };
+        assert!(command_score(&index, &math, true) > command_score(&index, &math, false));
+        assert!(command_score(&index, &text, false) > command_score(&index, &text, true));
+        let before = command_score(&index, &math, true);
+        index.usage.insert("zzmath".into(), 5);
+        assert!(command_score(&index, &math, true) > before);
+    }
+
+    #[test]
     fn environments_offer_plain_and_rich() {
         let index = CompletionIndex::baseline();
         let context = Context::Environment {
@@ -728,6 +1042,16 @@ mod tests {
         assert_eq!(rich.label, "figure *");
         assert!(rich.insert.contains("\\caption{}"));
         assert!(!rich.tab_stops.is_empty());
+    }
+
+    #[test]
+    fn math_context_tracks_delimiters_and_environments() {
+        assert!(math_at("$x", 2));
+        assert!(!math_at("text $x$ ", 9));
+        assert!(math_at("\\[ x", 4));
+        assert!(math_at("\\begin{equation}\nx", 20));
+        assert!(math_at("50\\% $x", 7));
+        assert!(!math_at("50\\% text", 10));
     }
 
     #[test]

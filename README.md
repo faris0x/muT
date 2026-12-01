@@ -81,8 +81,10 @@ arguments of `\usepackage`, `\ref`, `\cite`, `\input` and
 starts from the kernel, the standard classes and a broad package set, then
 adds the project's own `\newcommand`/`\newenvironment` definitions and every
 package the document loads. Labels, BibTeX keys and file names come from the
-project. The popup shows signatures and descriptions; the best match also
-appears as dim ghost text after the cursor. Tab accepts the selection or the
+project. The popup shows signatures and descriptions, ranked by common usage,
+frequency in the project and math context. A command you have typed in full is
+hidden; a template such as `\sum_{}^{}` stays because it still adds the
+scripts. The best match also appears as dim ghost text after the cursor. Tab accepts the selection or the
 ghost; Enter closes the popup and inserts a newline, never a completion. Inside
 a finished template, Tab walks the argument stops. Environments come plain and
 with a skeleton, the latter marked `*`; the skeleton fills in `\centering`,

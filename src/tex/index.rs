@@ -126,6 +126,10 @@ pub struct CompletionIndex {
     pub graphics: Vec<String>,
     pub packages: Vec<String>,
     pub bib_styles: Vec<String>,
+    /// Command uses in the project, for ranking the popup.
+    pub usage: HashMap<String, u32>,
+    /// Packages and classes the project loads.
+    pub loaded: HashSet<String>,
 }
 
 impl CompletionIndex {
@@ -141,6 +145,7 @@ impl CompletionIndex {
                 .iter()
                 .map(|name| (*name).to_string())
                 .collect(),
+            loaded: HashSet::from(["latex".to_string(), "fontmath".to_string()]),
             ..Self::default()
         };
         index.add_definitions(knowledge::definitions().to_vec());
@@ -163,12 +168,14 @@ impl CompletionIndex {
         let mut files = Vec::new();
         let mut graphics = Vec::new();
         let mut bib_paths = Vec::new();
+        let mut usage: HashMap<String, u32> = HashMap::new();
 
         for (name, text) in sources {
             project_definitions.extend(knowledge::scan_definitions(text, "project"));
             collect_loaded(text, &mut packages);
             collect_labels(text, &mut labels);
             collect_bibitems(text, &mut citations);
+            count_commands(text, &mut usage);
             if name.to_ascii_lowercase().ends_with(".bib") {
                 bib_paths.push(name.clone());
                 citations.extend(read_bib_keys(text));
@@ -194,6 +201,8 @@ impl CompletionIndex {
         index.files = sorted_unique(files);
         index.graphics = sorted_unique(graphics);
         index.citations = sorted_unique(index.citations);
+        index.usage = usage;
+        index.loaded.extend(packages.iter().cloned());
 
         let mut visited = HashSet::new();
         let mut queue: Vec<(String, usize)> = Vec::new();
@@ -386,6 +395,31 @@ fn collect_project_sources(
     }
 }
 
+/// Count control words in a project source, ignoring comments.
+fn count_commands(text: &str, usage: &mut HashMap<String, u32>) {
+    let plain = strip_comments(text);
+    let bytes = plain.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let mut end = start;
+        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        if end > start {
+            let name = &plain[start..end];
+            if !name.contains('@') {
+                *usage.entry(name.to_string()).or_insert(0) += 1;
+            }
+        }
+        i = end.max(i + 1);
+    }
+}
+
 /// Package and class names loaded by a document.
 fn collect_loaded(text: &str, packages: &mut Vec<String>) {
     for command in ["usepackage", "RequirePackage", "documentclass", "LoadClass"] {
@@ -573,6 +607,20 @@ mod tests {
         assert!(index.commands.iter().any(|entry| entry.name == "frac"));
         assert!(index.packages.iter().any(|name| name == "amsmath"));
         assert!(index.bib_styles.iter().any(|name| name == "plain"));
+    }
+
+    #[test]
+    fn counts_command_usage_and_loaded_packages() {
+        let source =
+            "\\documentclass{article}\n\\usepackage{amsmath}\n\\frac{1}{2} + \\frac{3}{4}\n";
+        let index = CompletionIndex::from_sources(
+            &[("paper.tex".to_string(), source.to_string())],
+            &[],
+            &Memory(HashMap::new()),
+        );
+        assert_eq!(index.usage.get("frac").copied(), Some(2));
+        assert!(index.loaded.contains("article"));
+        assert!(index.loaded.contains("amsmath"));
     }
 
     #[test]

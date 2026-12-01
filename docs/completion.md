@@ -45,6 +45,32 @@ shows the source package so a rough signature is still traceable.
 The index is built on a worker thread at startup and after a short pause in
 typing. It never runs on a keystroke.
 
+## Ranking
+
+Suggestions are ranked by four signals:
+
+- A curated popularity table for common commands and symbols.
+- How often the command appears in the project, counted during the index scan.
+- Whether the command comes from a package the document loads.
+- Whether the cursor is inside math, which lifts symbols and operators.
+
+Matching is still prefix based. The command whose name is exactly what you
+typed is hidden. If it has a template worth inserting, the template stays
+under its expanded label, for example `\frac{}{}` or `\sum_{}^{}`.
+
+## Scripted operators
+
+The common big operators insert their scripts:
+
+- `\sum`, `\prod`, `\coprod`, `\bigcup`, `\bigcap`, `\bigvee`,
+  `\bigwedge`, `\bigoplus`, `\bigotimes`, `\int`, `\iint`, `\iiint`
+  and `\oint` insert `_{}^{}` with two Tab stops.
+- `\lim`, `\limsup`, `\liminf`, `\sup`, `\inf`, `\max`, `\min`,
+  `\det` and `\gcd` insert `_{}` with one Tab stop.
+
+The trailing operand is written after the operator, so there is no extra
+`{}` pair after the scripts.
+
 ## Insertion
 
 Commands insert their mandatory arguments as `{}` and leave the cursor inside

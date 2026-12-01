@@ -1436,7 +1436,9 @@ impl App {
             self.completion = None;
             return;
         }
-        let items = complete::items(&self.completion_index, &context);
+        let math = matches!(context, complete::Context::Command { .. })
+            && complete::math_at(&self.buffer.text(), self.cursor.char_index(&self.buffer));
+        let items = complete::items_in(&self.completion_index, &context, math);
         if items.is_empty() {
             self.completion = None;
             return;
@@ -5829,6 +5831,18 @@ mod tests {
             .map(|item| item.label.as_str())
             .collect();
         assert!(labels.contains(&"\\infty"));
+        assert_eq!(labels[0], "\\infty");
+    }
+
+    #[test]
+    fn big_operators_offer_scripts_once_typed() {
+        let mut app = app();
+        typed(&mut app, "\\sum");
+        let state = app.completion.as_ref().expect("sum template");
+        assert_eq!(state.items[0].label, "\\sum_{}^{}");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.text(), "\\sum_{}^{}");
+        assert_eq!(app.cursor.col, 6);
     }
 
     #[test]
