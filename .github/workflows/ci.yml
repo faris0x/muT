@@ -4,6 +4,11 @@ on:
   push:
     branches: [v2, master]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,10 +25,10 @@ jobs:
       - name: Format
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked
       - name: Interactive smoke
-        run: cargo build && bash scripts/check-tty.sh target/debug/mut
+        run: cargo build --locked && bash scripts/check-tty.sh target/debug/mut
       - name: Release build
-        run: cargo build --release
+        run: cargo build --release --locked

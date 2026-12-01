@@ -95,7 +95,7 @@ impl PathError {
             Self::Dynamic => "computed paths are forbidden, write the path literally".to_string(),
             Self::Syntax(path) => format!("`{path}` is not a valid root-relative path"),
             Self::Placement { directory, hint } => {
-                format!("files of this kind belong under {hint}, not `{directory}/`")
+                format!("files of this kind belong under {hint}; move them out of `{directory}/`")
             }
             Self::Extension(extension) => {
                 format!("extension `{extension}` is not allowed here")

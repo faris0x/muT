@@ -3,7 +3,7 @@
 
 //! LaTeX colouring.
 //!
-//! A hand-written scanner instead of a general regex highlighter: LaTeX is a
+//! A hand-written scanner: LaTeX is a
 //! small language, the rules are stable, and the scanner keeps a keystroke
 //! under a millisecond where syntect took tens of milliseconds. Colours come
 //! from the active theme, so syntax and chrome always agree.

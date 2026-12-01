@@ -102,12 +102,17 @@ if ! command -v yap >/dev/null 2>&1; then
   exit 0
 fi
 
-distros=${YAP_DISTROS:-"arch alpine ubuntu-noble debian-trixie fedora-42"}
+distros=${YAP_DISTROS:-"arch alpine ubuntu-noble rocky-9"}
 for distro in $distros; do
   echo "package: yap pull $distro"
   yap pull "$distro"
   echo "package: yap build $distro"
-  yap build --sbom ${YAP_FLAGS:-} "$distro" "$root/packaging"
+  yap build --sbom --skip-sync --no-makedeps ${YAP_FLAGS:-} "$distro" "$root/packaging"
 done
+
+# YAP's rootless backend writes relative to the parent of the project.
+if [ -d "$root/../dist" ]; then
+  find "$root/../dist" -maxdepth 1 -type f -name 'mut-*' -exec cp -f {} "$root/dist/" \;
+fi
 
 echo "package: artifacts in $root/dist"

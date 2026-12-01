@@ -1,188 +1,226 @@
-# μT
+<p align="center">
+  <img src="assets/readme/hero.png" alt="Meet μT, the modern terminal LaTeX studio" width="100%">
+</p>
 
-A terminal LaTeX studio. One process, no external TeX installation, no second
-PDF viewer.
+<p align="center">
+  A terminal LaTeX studio.<br>
+  Write, build, preview and inspect a paper in one process.<br>
+  One window, with its own engine and page.
+</p>
 
-μT is being rewritten for version 2. The `v2` branch is the work in progress.
-The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
+<p align="center">
+  <a href="#get-started">Get started</a> ·
+  <a href="#why-μt">Why μT</a> ·
+  <a href="#the-workspace">The workspace</a> ·
+  <a href="#projects">Projects</a> ·
+  <a href="#keys">Keys</a> ·
+  <a href="#build-and-release">Build</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/faris0x/muT/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/faris0x/muT/actions/workflows/ci.yml/badge.svg?branch=v2"></a>
+  <a href="https://github.com/faris0x/muT/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/faris0x/muT?include_prereleases"></a>
+  <a href="https://github.com/faris0x/muT/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/faris0x/muT?style=flat&logo=github"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg"></a>
+  <a href="https://aur.archlinux.org/packages/mut"><img alt="AUR version" src="https://img.shields.io/aur/version/mut"></a>
+  <a href="#requirements"><img alt="TeX not required" src="https://img.shields.io/badge/TeX-not%20required-2f9e44"></a>
+</p>
+
+## Why μT
+
+<table>
+<tr>
+<td width="33%" valign="top">
+  <img src="assets/readme/preview.png" alt="μT editing Arabic in Kitty with the PDF page beside it" width="100%"><br>
+  <b>The page, in the terminal</b><br>
+  A real PDF preview rendered through the Kitty graphics protocol. Zoom, pan,
+  turn pages, invert it for a dark room, and click the page to reach the source
+  line.
+</td>
+<td width="33%" valign="top">
+  <img src="assets/readme/speed.png" alt="A close-up of the μT editor with a 12 ms build in the status line" width="100%"><br>
+  <b>Edits in milliseconds</b><br>
+  The engine runs in process. Text is highlighted by a hand-written scanner,
+  wrapping is lazy, and bidi work follows the visible rows.
+</td>
+<td width="33%" valign="top">
+  <img src="assets/readme/arabic.png" alt="μT editing an Arabic paper with shaped text and an Arabic PDF preview" width="100%"><br>
+  <b>Arabic, properly</b><br>
+  Contextual shaping, lam-alef, ZWNJ, combining marks and the Unicode bidi
+  algorithm. The editor stays logical while the screen reads right to left.
+</td>
+</tr>
+</table>
+
+μT is a complete LaTeX workspace for the terminal: an editor with
+LaTeX-aware completion, an embedded TeX engine, a live page, project checks,
+Git, file management and crash recovery. There is no external TeX install and
+no second window to keep in sync.
+
+## Metrics
+
+Measured with the release profile on the development machine. The benchmarks
+are described in [`docs/benchmarks.md`](docs/benchmarks.md).
+
+| Path | Time |
+|---|---:|
+| Syntax colour, full 720-line paper | 0.20 ms |
+| Wrap 2,000 mixed Arabic and Latin lines | 2.4 ms |
+| Bidi for 50 visible rows | 0.6 ms |
+| Warm preview page turn | ~5 ms |
+| Completion index | 4,900+ commands and environments |
+| Automated tests | 350+ |
 
 ## Status
 
-μT 2.0 is at release-candidate stage. The editor, embedded engine, Shelf file
-packs, Arabic and XeLaTeX support, live preview, SyncTeX, project layer, Git,
-context-aware completion, file management, atomic saves, autosave and crash
-recovery are in place. PhiTeX
-runs in process. Its files come from Shelf, which serves TeX Live's files in
-packs, so no TeX installation is needed. Edits rebuild automatically after a
-short pause, in tens of milliseconds once the session is warm. The inspector's
-Preview tab shows the page, rendered with hayro and placed through the Kitty
-graphics protocol, with zoom and pan. Fit-page uploads are sized to the pane,
-so a page turn takes about five milliseconds once the neighbouring pages are
-warm. A click in the preview jumps to the source line with SyncTeX. The frame
-title is ordinary terminal text. Fit-page and zoomed views are rasterized at
-screen density, so a page stays as legible zoomed in as it is when fitted.
+μT 2.0.0 has taken many iterations, and I can now say that I am happy with its
+state for this major release. The editor, embedded engine, Shelf file
+packs, Arabic and XeLaTeX, live preview, SyncTeX, project checks, Git,
+completion, file management, atomic saves, auto-save and crash recovery are in
+place. The released 1.x editor lives on the `v1-archive` branch.
 
-A project is a directory with a `mutproject.toml`, and it is checked against a
-fixed layout. See `docs/project-spec.md`.
+## Get started
+
+Download the package for your distribution from the
+[latest release](https://github.com/faris0x/muT/releases), then install it:
 
 ```bash
-mut init            # scaffold a project and make the first commit
-mut check           # strict layout and reference check; needs Git
-mut build           # write build/main.pdf
-mut                 # open the editor
+# Arch
+sudo pacman -U mut-2.0.0-1-x86_64.pkg.tar.zst
+
+# Debian or Ubuntu
+sudo apt install ./mut_2.0.0-1noble_amd64.deb
+
+# Fedora
+sudo dnf install ./mut-2.0.0-1.x86_64.rpm
+
+# Alpine
+sudo apk add --allow-untrusted ./mut-2.0.0-1.x86_64.apk
 ```
 
-`mut check` requires Git and a repository rooted at the project. Editing,
-building and preview never do. Without a repository, the editor shows a setup
-card once per session and keeps working either way.
+Arch users can build the source package from the AUR:
 
-## Keys
+```bash
+yay -S mut
+```
 
-| Key | Action |
-|---|---|
-| `Ctrl+N` | New buffer |
-| `Ctrl+W` | Close the active buffer |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous open buffer |
-| `Ctrl+S` | Save, or Save As for an untitled buffer |
-| `Ctrl+Shift+S` | Save as |
-| `Ctrl+O` | Open a file |
-| `Ctrl+Q` | Quit |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
-| `Ctrl+A` | Select all |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
-| `Ctrl+F` | Find, pre-filled with the last query |
-| `F3` / `Shift+F3` | Find next / previous |
-| `Ctrl+R` | Replace one match at a time |
-| `Ctrl+P` | Command palette |
-| `F1` | Keybindings |
-| `Ctrl+B` | Build the document |
-| `Ctrl+Space` | Toggle the inspector |
-| `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
-| `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
-| `Alt+4` / `Alt+5` | Inspector: files / outline |
-| `Alt+6` | Inspector: git |
-| `+` / `-` / `0` | Zoom in / out / fit (preview) |
-| `PgUp` / `PgDn` | Previous / next page (preview) |
-| Arrow keys | Pan (preview, when zoomed) |
-| `i` | Invert the page (preview) |
-| `Shift+Left` / `Shift+Right` | Widen / narrow the right pane (inspector focus) |
-| Enter on an image in Files | View it in the editor, inspector focus |
-| Click in the editor | Place the cursor |
-| Click in the preview | Jump to the source line |
-| Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
-| `Shift` with movement | Extend selection |
-| `Enter` | New line, keeping the indentation; opens the body after `\begin{...}` |
-| `Tab` | Accept a completion, visit the next template stop, else four spaces |
-| `Esc` | Close the completion popup, clear a selection, otherwise open Settings |
-| `Tab` / `Shift+Tab` in Settings | Next / previous tab |
-| `f` in the license | Switch between the summary and the full terms |
-| `Alt+L` | Open the licence |
-| `Ctrl+Alt+R` | Reset keybindings, after a confirmation card |
+Start a paper:
 
-Completion is LaTeX-aware, never plain word completion. Typing `\` offers
-control sequences, `\begin{` and `\end{` offer environments, and the
-arguments of `\usepackage`, `\ref`, `\cite`, `\input` and
-`\includegraphics` offer packages, labels, keys, files and images. The index
-starts from the kernel, the standard classes and a broad package set, then
-adds the project's own `\newcommand`/`\newenvironment` definitions and every
-package the document loads. Labels, BibTeX keys and file names come from the
-project. The popup shows signatures and descriptions, ranked by common usage,
-frequency in the project and math context. A command you have typed in full is
-hidden; a template such as `\sum_{}^{}` stays because it still adds the
-scripts. The best match also appears as dim ghost text after the cursor. Tab accepts the selection or the
-ghost; Enter closes the popup and inserts a newline, never a completion. Inside
-a finished template, Tab walks the argument stops. Environments come plain and
-with a skeleton, the latter marked `*`; the skeleton fills in `\centering`,
-`\caption`, `\label` and list items where they belong. See
-`docs/completion.md`.
+```bash
+mut init my-paper
+cd my-paper
+mut
+```
 
-Delimiters pair as you type. `{` and `[` close themselves, `$` becomes inline
-math and a second `$` promotes the pair to display math, `\[` and `\(` open
-the matching display and inline math, and `\left(` supplies `\right)`.
-Typing a closing delimiter steps over the one already there. Pairing stays off
-inside comments, verbatim blocks and replaced selections.
+Or open an existing document directly:
 
-The editor opens any UTF-8 file. Arabic is shaped into its contextual forms and
-laid out with the Unicode bidi algorithm: runs are ordered visually while the
-line box stays anchored at the left, and the cursor and selection still count
+```bash
+mut path/to/paper.tex
+```
+
+`mut init` writes a checked project layout, creates a Git repository and makes
+the first commit. `mut` opens the editor. The first build downloads the TeX
+files and fonts the document uses from Shelf and keeps them, so later builds
+work offline.
+
+## The workspace
+
+The editor owns the left of the screen. The inspector on the right shows the
+compiled page, problems, the build log, the file tree, the outline or Git.
+`Ctrl+Space` toggles it, and `Alt+1` through `Alt+6` jump straight to a tab.
+
+### LaTeX-aware completion
+
+Completion is built from LaTeX syntax and context. Typing `\`
+offers control sequences; `\begin{` and `\end{` offer environments; the
+arguments of `\usepackage`, `\ref`, `\cite`, `\input` and `\includegraphics`
+offer packages, labels, keys, files and images.
+
+The index starts with the kernel, the standard classes and a broad package
+set, then adds the project's own definitions and every package the
+document loads. Suggestions rank by common usage, frequency in the project and
+math context. A full command is hidden once typed, while a template such as
+`\sum_{}^{}` stays because it still adds the scripts. Tab accepts the popup or
+the dim ghost text; Enter inserts a newline and never accepts. See
+[`docs/completion.md`](docs/completion.md).
+
+Delimiters pair as you type: `{}`, `[]`, `$…$`, `$$…$$`, `\[…\]`, `\(…\)` and
+`\left(…\right)`. Typing a closer steps over the one already there.
+
+### Arabic and bidi
+
+The editor opens any UTF-8 file. Arabic is shaped into contextual forms and
+laid out with the Unicode bidi algorithm. The line box stays anchored at the
+left while runs are ordered visually, and the cursor and selection still count
 logical characters. The same shaping is used for Arabic section titles in the
-status breadcrumb and outline. Arrow keys move logically. XeLaTeX projects can then set
-Arabic with `fontspec` and Amiri from Shelf. Opening a `.tex` file discovers its
-root, so an included section opens inside the paper that includes it. The Files tab shows
-the workspace tree; `r` makes a selected document the root and `f` filters the
-tree. `n` creates a file, `N` creates a folder, `F2` renames, `Delete` removes
-with confirmation and `d` duplicates a file beside the original. Renaming a
-file or folder offers to update `\input`, `\include`, `\includegraphics`,
-`\bibliography` and the other path commands across the project. The Outline tab lists sections, floats, equations and labels, and Enter
-jumps to the source. Open files, cursors and expanded directories are restored
-on the next start. Unsaved edits in an included section reach the next build
-without saving; files changed on disk are reread, and a clean buffer reloads
-while a dirty one keeps its text.
+status breadcrumb and outline.
+
+XeLaTeX projects use `fontspec` and fonts from Shelf. No system font setup and
+no TeX installation are involved.
+
+### Preview and SyncTeX
+
+The Preview tab renders the PDF with hayro and places the page through the
+Kitty graphics protocol. Fit-page uploads are sized to the pane, so a page turn
+takes about five milliseconds once neighbouring pages are warm. Zoomed views
+are rasterized at screen density, so the page stays as legible zoomed in as it
+is when fitted. A click in the preview jumps to the source line with SyncTeX.
+
+The editor also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
+and shown in the same pane. GIFs animate at their own delays and images scale
+in both directions.
+
+### Files, buffers and safety
+
+`Ctrl+N` opens an untitled buffer, `Ctrl+Tab` cycles open buffers and `Ctrl+W`
+closes one. Closing or quitting with unsaved text offers Save, Discard or
+Cancel. The command palette's Switch buffer lists every open buffer.
+
+The Files tab creates, renames, duplicates and deletes files and folders.
+Renaming offers to rewrite `\input`, `\include`, `\includegraphics`,
+`\bibliography` and the other path commands across the project. The file
+dialog lists directories first, hides dotfiles, completes with Tab and asks
+before overwriting.
+
+Saves are atomic: μT writes a temporary file beside the target, flushes it,
+then renames it. A crash cannot leave a half-written file. The first save of a
+path in a session keeps a backup in the cache. Modified buffers leave crash
+snapshots after a short pause, and a recovery card offers them at the next
+start. Auto-save, its delay and crash recovery are settings in the Editor tab.
+
+### Git
 
 When the project is its own Git repository, the branch and ahead/behind counts
-sit in the status line, the Files tree carries change markers, and the editor
-gutter marks added and changed lines after a save. The Git tab lists changes;
-the two-letter code is index then worktree, so `M.` is staged and `.M` is only
-in the working tree. Enter shows a diff, `s` stages, `S` stages everything,
-`u` unstages, `c` opens a commit card, `l` shows the selected file's log and
-`b` shows blame. Every Git
-call runs on a worker thread. A project that is not its own repository keeps
-the Git tab empty and `mut check` explains why.
+sit in the status line, the Files tree carries change markers, and the gutter
+marks added and changed lines after a save. The Git tab lists changes; Enter
+shows a diff, `s` stages, `S` stages everything, `u` unstages, `c` opens a
+commit card, `l` shows the file's log and `b` shows blame. Every Git call runs
+on a worker thread.
 
-Ctrl+N opens an untitled buffer, Ctrl+Tab cycles the open buffers and Ctrl+W
-closes the active one. Saves are atomic: μT writes a temporary file beside the
-target, flushes it, then renames it. A crash cannot leave a half-written file.
-The first save of a path in a session keeps a backup in the cache. Crash
-snapshots of modified buffers are written after a short pause, and a recovery
-card offers them at the next start. The Editor settings turn auto-save, the
-auto-save delay and crash recovery on or off. Closing or quitting with unsaved text opens a card with
-Save, Discard and Cancel. The command palette's Switch buffer lists every open
-buffer, including untitled ones.
+### Search
 
-Ctrl+S on an untitled buffer opens a file dialog with a name already filled
-in. Ctrl+Shift+S opens it for a saved buffer, and Ctrl+O opens it to load a
-file. The dialog lists directories first, hides dotfiles, uses Tab to complete
-a name and asks before overwriting an existing file.
+`Ctrl+F` opens Find with the last query filled in. `F3` and `Shift+F3` move to
+the next and previous match. `Ctrl+R` runs an interactive replace: Enter
+replaces the current match, `n` skips it, and `a` replaces the remaining
+matches.
 
-The Files tab also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
-and shown in the editor pane through the Kitty graphics protocol. While an
-image is on screen the inspector keeps focus, so Esc and `Ctrl+1` do not drop
-you into a text editor; open any text file to return to editing. Opening a card
-or the command palette hides the image until it closes. Resizing the
-inspector removes the page from the screen immediately, then waits half a
-second after the last Shift+Left or Shift+Right before rendering it again. The
-image is never retransmitted during a resize, only re-placed.
+### Settings
 
-GIFs animate at their own frame delays. Images scale in both directions to fit
-the editor pane, so a small screenshot and a large one both use the space.
+Esc in the editor opens Settings. About is a centred identity card with the
+version, credit, licence and GitHub link. Tab switches section, Up and Down
+pick a field, and Left and Right change it. The line under the fields explains
+the selected setting.
 
-Esc in the editor opens Settings. About is a centred identity card: `μT` is
-typeset by the embedded engine in the active accent, inside a rounded square
-with a transparent background, then an empty line, the version, "Made with <3
-by Faris AlFarhan" with the heart in pastel pink, the licence, and a
-bottom-centred copyright. All four theme accents are typeset in the background
-at startup. Tab switches section, Up and Down pick a field, and Left and Right
-change it. The description under the fields explains the selected setting.
-Editor handles tab width, scrolloff, the completion popup, the inline ghost
-text, auto-save, its delay and crash recovery, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
-live, and Keys lists every command; Enter then a chord fully reassigns it, so
-the old key stops working. Press `g` on About to open the GitHub page.
-Ctrl+Alt+R opens a confirmation card before
-clearing every override. Every change is written to
-`$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
-committing. The command palette's `License` opens the licence, `Alt+L`
-opens it directly, and `f` expands the full terms. The keybinding card is the
-original left-aligned list, generated from the registry.
-
-The `testdata/paper` document is a good fixture, including Arabic and wide
-characters in `testdata/arabic`.
-
-Build output and logs are ignored by git. The TUI log is at
-`$XDG_CACHE_HOME/mut/mut.log`.
+Editor handles tab width, scrolloff, completion, ghost text, auto-save, its
+delay and crash recovery. Build handles automatic builds and the delay.
+Appearance cycles frost, ember, paper and monochrome live. Keys lists every
+command; Enter then a chord fully reassigns it. Every change is written to
+`$XDG_CONFIG_HOME/mut/config.toml`, never to a project file.
 
 ## Projects
 
-`mutproject.toml` declares the entrypoints:
+A project is a directory with a `mutproject.toml`, checked against a fixed
+layout. See [`docs/project-spec.md`](docs/project-spec.md).
 
 ```toml
 schema = 1
@@ -196,25 +234,60 @@ shell_escape = false
 engine = "pdflatex"         # pdflatex or xelatex
 ```
 
-`engine = "xelatex"` switches the embedded engine for projects that need
-`fontspec` or Arabic. XeLaTeX uses Shelf's font index, so those projects need no
-system fonts or TeX installation. `shell_escape = true` lets `\write18` run commands from the document, through
+`engine = "xelatex"` switches the embedded engine for `fontspec` and Arabic.
+Shelf provides the fonts, so no system fonts or TeX installation are needed.
+`shell_escape = true` lets `\write18` run commands from the document through
 child processes. Minted needs it, and the tools it calls must be on `PATH`.
-It is opt in per project.
 
 The root holds `.gitignore`, `.editorconfig`, `README.md`, `mutproject.toml`,
-the declared entrypoints, and the content directories `sections/`, `figures/`,
-`data/`, `bib/`, `sty/`, `scripts/` alongside generated `build/`. Section
-files carry an order prefix, `01-introduction.tex`. Paths are root-relative:
+the declared entrypoints and the content directories `sections/`, `figures/`,
+`data/`, `bib/`, `sty/`, `scripts/` and generated `build/`. Section files carry
+an order prefix, `01-introduction.tex`. Paths are root-relative:
 `\input{sections/01-introduction}`, `\includegraphics{figures/plot}`,
-`\bibliography{bib/refs}`. No `./`, no `../`, no `\graphicspath`.
+`\bibliography{bib/refs}`.
 
-Figures written in TeX are written inline in a section file. PhiTeX rebuilds
-the paper in milliseconds, so there is no separate figure build.
+Figures written in TeX live inline in a section file. PhiTeX rebuilds the
+paper quickly, so there is no separate figure build.
 
-`mut check` prints `path:line: severity: rule: message` for every violation and exits 1
-on an error. The editor shows the same issues in Problems, and Enter opens the
-file. `mut init --no-git` scaffolds without version control.
+| Command | Does |
+|---|---|
+| `mut` | Open the editor |
+| `mut init [path]` | Scaffold a project and make the first commit |
+| `mut check [path]` | Strict layout and reference check; needs Git |
+| `mut build [entrypoint]` | Write `build/<stem>.pdf` |
+
+`mut check` prints `path:line: severity: rule: message` for every violation and
+exits 1 on an error. The editor shows the same issues in Problems, and Enter
+opens the file. Editing, building and preview never require Git. Without a
+repository, the editor shows a setup card once and keeps working.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Ctrl+N` / `Ctrl+W` | New buffer / close buffer |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous buffer |
+| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Open / save / save as |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Select all, copy, cut, paste |
+| `Ctrl+F` / `F3` / `Shift+F3` | Find / next / previous |
+| `Ctrl+R` | Interactive replace |
+| `Ctrl+P` / `F1` | Command palette / keybindings |
+| `Ctrl+B` | Build |
+| `Ctrl+Space` | Toggle the inspector |
+| `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
+| `Alt+1` … `Alt+6` | Inspector: problems, log, preview, files, outline, git |
+| `+` / `-` / `0` | Zoom in / out / fit the preview |
+| `PgUp` / `PgDn` | Previous / next page in the preview |
+| Arrow keys | Pan the preview when zoomed |
+| `i` | Invert the preview |
+| `Shift+Left` / `Shift+Right` | Widen / narrow the inspector |
+| `Enter` / `Tab` / `Esc` | Newline / accept completion / close or Settings |
+
+Press `F1` for the generated card with every command and its current chord.
+Bindings are resolved from the command registry, so every action has a stable
+id. A command named in `[keys]` is fully reassigned: its defaults are dropped
+and the configured chord replaces them.
 
 ## Configuration
 
@@ -229,12 +302,12 @@ tab_width = 4
 scrolloff = 4
 suggestions = true
 ghost_text = true
-auto_save = true             # save after a pause
+auto_save = true
 auto_save_ms = 1500
-recovery = true              # crash snapshots in the cache
+recovery = true
 
 [build]
-auto = true                 # rebuild after a pause
+auto = true
 delay_ms = 250
 
 [keys]
@@ -242,24 +315,9 @@ delay_ms = 250
 # "ctrl+k" = "file.save"
 ```
 
-Bindings are resolved from the command registry, so every action in the
-editor has a stable id. A command named in `[keys]` is fully reassigned: its
-default chords are dropped and the configured chord replaces them. A binding
-that names an unknown command, or a chord that cannot be parsed, is reported
-in the log instead of failing silently.
+## Build and release
 
-## Design
-
-- The editor owns the left of the screen. The inspector owns the right and can
-  be toggled off, showing the preview, log, files, outline or git.
-- Every action is a command with a name, a category and a default key. The
-  palette, the help card and the hint footer are generated from that table.
-- The engine runs in process, so a keystroke can reach a rendered equation in
-  milliseconds.
-- A failed build keeps the last good render visible with an error border. The
-  cursor never jumps on its own.
-
-## Build and run
+Build from source with Rust 1.90 or newer:
 
 ```bash
 cargo build --release
@@ -271,9 +329,8 @@ During development:
 ```bash
 cargo run --
 cargo test
+cargo clippy --all-targets -- -D warnings
 ```
-
-## Release packages
 
 GitHub releases carry native packages built by YAP: `.pkg.tar.zst` for Arch,
 `.deb`, `.rpm` and `.apk`. The packages contain a static musl binary, so users
@@ -291,25 +348,23 @@ Fedora. The AUR `mut` package remains a source build from the release tag.
 
 - A terminal with the Kitty graphics protocol. Kitty is the supported terminal.
 - Kitty users need `force_ltr yes` in `kitty.conf`. μT applies the bidi
-  algorithm itself, and without that option Kitty reverses Arabic a second
-  time through HarfBuzz.
-- Rust 1.90 or newer to build.
-- No TeX installation. The first build of a document fetches its packages from
-  Shelf and caches them; later builds work offline.
+  algorithm itself, and without that option Kitty reverses Arabic a second time
+  through HarfBuzz.
+- Rust 1.90 or newer to build from source.
+- No TeX installation. The first build fetches the files and fonts the document
+  uses from Shelf and caches them; later builds work offline.
 
 `git` is optional for editing, building and previewing. `mut check` and
-`mut init` use it when it is present.
+`mut init` use it when present.
 
-## Logs
+## Logs and fixtures
 
 The TUI cannot write to stderr, so diagnostics go to
 `$XDG_CACHE_HOME/mut/mut.log`. Set `MUT_LOG=debug` for more detail.
 
-## Try it
-
-`testdata/paper` is a small paper made for testing: structure, math, a figure,
-a table, cross references and a bibliography. `testdata/paper/broken.tex` fails
-on purpose. `testdata/arabic/arabic.tex` is a XeLaTeX fixture for the bidi work.
+`testdata/paper` is a small paper with structure, maths, a figure, a table,
+cross references and a bibliography. `testdata/paper/broken.tex` fails on
+purpose. `testdata/arabic/arabic.tex` is a XeLaTeX fixture for the bidi work.
 
 ```bash
 ./target/release/mut testdata/paper/paper.tex
@@ -318,4 +373,8 @@ on purpose. `testdata/arabic/arabic.tex` is a XeLaTeX fixture for the bidi work.
 ## Licence
 
 AGPL-3.0-only. The embedded engine, PhiTeX, is also AGPL-3.0-only. See
-`LICENSE` and `NOTICE`.
+[`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Some sections of code were written in part or wholly using generative AI,
+including completion indexing, project scaffolding, documentation and release
+tooling. All generated work was reviewed, tested and edited by the maintainer.

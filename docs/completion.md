@@ -1,6 +1,6 @@
 # Completion
 
-μT completes LaTeX, not words. Every item comes from a context:
+μT completes LaTeX constructs from a context:
 
 | Context | Offered |
 |---|---|
@@ -37,7 +37,7 @@ A project scan then adds:
   chain, read from Shelf's packs and cached for the session.
 - Labels, `\bibitem` keys, BibTeX keys, project `.tex` files and images.
 
-Package files are scanned as text, not interpreted. Names containing `@` are
+Package files are scanned as text. Names containing `@` are
 skipped, and a few package definitions will not be understood. The popup
 shows the source package so a rough signature is still traceable.
 
@@ -76,7 +76,7 @@ Commands insert their mandatory arguments as `{}` and leave the cursor inside
 the first. `\sqrt` also inserts its optional argument, because an empty root
 index is the common case. `\frac` inserts `\frac{}{}` with two stops; Tab
 walks them. Other optional arguments are left out, so `\section` inserts
-`\section{}` rather than an empty short title.
+`\section{}` with the short title omitted.
 
 Argument items close their group. Accepting `sec:intro` inside `\ref{sec:`
 produces `\ref{sec:intro}` whether or not the closing brace was already typed.

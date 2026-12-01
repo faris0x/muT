@@ -4,7 +4,7 @@
 //! Version control through the external `git` executable.
 //!
 //! μT never embeds Git. Everything here shells out, and every failure is
-//! reported as a state rather than an error, so editing and building keep
+//! reported as a state, so editing and building keep
 //! working without it.
 
 pub mod repo;

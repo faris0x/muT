@@ -3,15 +3,28 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   packages:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -22,9 +35,13 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/M0Rf30/yap/main/scripts/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build release packages
-        run: scripts/package.sh "${GITHUB_REF_NAME#v}"
+        run: scripts/package.sh "${RELEASE_TAG#v}"
+      - name: Checksums
+        run: sha256sum dist/* > dist/SHA256SUMS
       - name: Publish artifacts
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          body_path: packaging/yap/CHANGELOG.md
           files: |
             dist/*

@@ -647,7 +647,7 @@ pub fn bib_styles() -> &'static [&'static str] {
 
 /// Parse the definition commands in a TeX source file.
 ///
-/// This is deliberately a scanner, not a TeX interpreter. It recognises the
+/// This is a scanner. It recognises the
 /// user-level forms (`\newcommand`, `\NewDocumentCommand`, `\newenvironment`
 /// and friends), skips names containing `@`, and takes the argument count
 /// from the form. A few package definitions will be missed; the popup shows

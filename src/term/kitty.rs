@@ -4,7 +4,7 @@
 //! Kitty graphics protocol: upload once, place a crop, move the placement.
 //!
 //! The image is transmitted with zlib compression and placement parameters
-//! that name a source rectangle, so zoom and pan cost a placement, not a new
+//! that name a source rectangle, so zoom and pan cost a placement.
 //! upload.
 
 use std::io::{self, Write};

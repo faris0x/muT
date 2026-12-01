@@ -12,13 +12,11 @@ arch=('x86_64')
 url="https://github.com/faris0x/muT"
 license=('AGPL-3.0-only')
 depends=()
-optdepends=(
-  'git: project checks and version control'
-  'kitty: page preview graphics'
-)
+optdepends=('git' 'kitty')
 makedepends=()
+options=(!strip !debug)
 source=("mut-${pkgver}-x86_64.tar.gz")
-sha256sums=('SKIP')  # scripts/package.sh writes the release checksum
+sha256sums=('86f98792fe489a133fc35d254e243fcb0984c6f34a29557ce955eb65d3eb4609')
 changelog=CHANGELOG.md
 
 # DEB metadata

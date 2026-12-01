@@ -86,7 +86,7 @@ pub fn has_section_prefix(name: &str) -> bool {
     digits > 0 && name[digits..].starts_with('-')
 }
 
-/// Generic figure names are warnings, not errors.
+/// Generic figure names are warnings.
 pub fn generic_figure_name(name: &str) -> bool {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let lower = stem.to_ascii_lowercase();

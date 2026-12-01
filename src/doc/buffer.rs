@@ -115,7 +115,7 @@ impl Buffer {
         self.modified = modified;
     }
 
-    /// Bumped on every edit. Caches compare it instead of hashing the text.
+    /// Bumped on every edit. Caches compare it and avoid hashing the text.
     pub fn version(&self) -> u64 {
         self.version
     }

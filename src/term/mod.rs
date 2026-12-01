@@ -53,7 +53,7 @@ impl TerminalGuard {
         }
 
         // Some environments report no size at all, for example a bare pty.
-        // A fixed viewport keeps the app usable instead of failing at startup.
+        // A fixed viewport keeps the app usable at startup.
         let tui = match crossterm::terminal::size() {
             Ok((width, height)) if width > 0 && height > 0 => {
                 Terminal::new(CrosstermBackend::new(out))?
