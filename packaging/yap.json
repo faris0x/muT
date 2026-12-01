@@ -1,0 +1,9 @@
+{
+  "name": "μT",
+  "description": "Terminal LaTeX studio with an embedded engine",
+  "buildDir": "/tmp/yap-mut",
+  "output": "dist",
+  "projects": [
+    { "name": "yap" }
+  ]
+}

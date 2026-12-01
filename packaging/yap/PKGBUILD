@@ -1,0 +1,48 @@
+# Maintainer: faris0x <farisalfarhan@icloud.com>
+#
+# YAP package for the GitHub release. The source archive is the static musl
+# binary produced by scripts/package.sh, so target containers need no Rust
+# toolchain and no TeX installation.
+
+pkgname=mut
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Terminal LaTeX studio with an embedded engine and Shelf file packs"
+arch=('x86_64')
+url="https://github.com/faris0x/muT"
+license=('AGPL-3.0-only')
+depends=()
+optdepends=(
+  'git: project checks and version control'
+  'kitty: page preview graphics'
+)
+makedepends=()
+source=("mut-${pkgver}-x86_64.tar.gz")
+sha256sums=('SKIP')  # scripts/package.sh writes the release checksum
+changelog=CHANGELOG.md
+
+# DEB metadata
+section=utils
+priority=optional
+
+# RPM metadata
+group="Applications/Editors"
+
+# APK metadata
+maintainer="Faris Alfarhan <farisalfarhan@icloud.com>"
+
+build() {
+  :
+}
+
+package() {
+  cd "${srcdir}/mut-${pkgver}-x86_64"
+  install -Dm755 mut "${pkgdir}/usr/bin/mut"
+  install -Dm644 resources/mut.desktop "${pkgdir}/usr/share/applications/mut.desktop"
+  install -Dm644 resources/mut.svg \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/mut.svg"
+  install -Dm644 resources/mut.1 "${pkgdir}/usr/share/man/man1/mut.1"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/mut/LICENSE"
+  install -Dm644 NOTICE "${pkgdir}/usr/share/licenses/mut/NOTICE"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/mut/README.md"
+}

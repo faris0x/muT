@@ -20,3 +20,6 @@ testdata/**/*.pdf
 testdata/**/*.synctex.gz
 testdata/**/*.toc
 testdata/**/*.xdv
+
+dist/
+packaging/yap/mut-*.tar.gz

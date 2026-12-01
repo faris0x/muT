@@ -268,6 +268,20 @@ cargo run --
 cargo test
 ```
 
+## Release packages
+
+GitHub releases carry native packages built by YAP: `.pkg.tar.zst` for Arch,
+`.deb`, `.rpm` and `.apk`. The packages contain a static musl binary, so users
+need no Rust toolchain and no TeX installation.
+
+```bash
+scripts/package.sh 2.0.0
+```
+
+The script builds the static archive, writes its checksum into
+`packaging/yap/PKGBUILD`, and runs YAP for Arch, Alpine, Ubuntu, Debian and
+Fedora. The AUR `mut` package remains a source build from the release tag.
+
 ## Requirements
 
 - A terminal with the Kitty graphics protocol. Kitty is the supported terminal.
