@@ -6,8 +6,6 @@
 //! Byte offsets stay inside this module. Callers work in lines and character
 //! columns, which is what the cursor, the wrap map and the renderer need.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -50,8 +48,8 @@ impl Buffer {
 
     pub fn load<P: AsRef<Path>>(path: P) -> color_eyre::Result<Self> {
         let path = path.as_ref();
-        let file = File::open(path)?;
-        let rope = Rope::from_reader(BufReader::new(file))?;
+        let text = std::fs::read_to_string(path)?;
+        let rope = Rope::from_str(&text);
         Ok(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             rope,
@@ -288,6 +286,16 @@ mod tests {
             "alpha\nbeta\ngamma"
         );
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn invalid_utf8_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("mut-utf8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bad.tex");
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(Buffer::load(&path).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

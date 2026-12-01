@@ -8,6 +8,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{App, BuildState};
+use crate::doc::bidi;
 use crate::ui::theme::Theme;
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -143,7 +144,7 @@ fn breadcrumb(app: &App) -> Option<(String, &'static str)> {
             .collect::<String>()
             + "…";
     }
-    Some((title, item.kind.label()))
+    Some((bidi::display_text(&title), item.kind.label()))
 }
 
 fn render_prompt(prompt: &crate::app::Prompt, frame: &mut Frame, area: Rect, theme: &Theme) {

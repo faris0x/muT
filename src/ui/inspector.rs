@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{App, Focus, InspectorTab};
+use crate::doc::bidi;
 use crate::tex::Severity;
 use crate::ui::theme::Theme;
 
@@ -255,6 +256,7 @@ fn render_problems(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         } else {
             format!("{label}: {message}")
         };
+        let text = bidi::display_text(&text);
         let wrapped = wrap_text(&text, width.saturating_sub(prefix.chars().count()).max(1));
         let block_len = wrapped.len().max(1);
         let mut lines = Vec::with_capacity(block_len);
@@ -321,7 +323,8 @@ fn render_log(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         } else {
             theme.dim
         };
-        for part in wrap_text(line, width) {
+        let line = bidi::display_text(line);
+        for part in wrap_text(&line, width) {
             let mut text = format!(" {part}");
             let length = text.chars().count();
             if length > width + 1 {
@@ -495,7 +498,8 @@ fn render_outline(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             theme.bg
         };
         let indent = "  ".repeat(item.level.min(6));
-        let text = format!(" {indent}{}", item.title);
+        let title = bidi::display_text(&item.title);
+        let text = format!(" {indent}{title}");
         let text: String = text.chars().take(width).collect();
         let colour = if is_selected {
             theme.accent

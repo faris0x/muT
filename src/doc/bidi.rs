@@ -50,6 +50,13 @@ impl VisualRow {
     }
 }
 
+/// Shape and reorder a single line for ordinary UI text. The editor uses the
+/// same glyphs, but without a cursor map.
+pub fn display_text(text: &str) -> String {
+    let end = text.chars().count();
+    visual_row(text, 0, end, base_direction(text), 1).text()
+}
+
 /// The paragraph direction with which a logical line is laid out.
 pub fn base_direction(text: &str) -> Direction {
     for ch in text.chars() {
@@ -561,6 +568,13 @@ mod tests {
         assert_eq!(visual.glyphs.len(), 2);
         assert!(!visual.text().contains('\u{FEFB}'));
         assert!(!visual.text().contains('\u{FEFC}'));
+    }
+
+    #[test]
+    fn display_text_shapes_arabic() {
+        let out = display_text("سلام");
+        assert_ne!(out, "سلام");
+        assert!(out.chars().any(|ch| matches!(ch, '\u{fe70}'..='\u{feff}')));
     }
 
     #[test]

@@ -105,7 +105,8 @@ inside comments, verbatim blocks and replaced selections.
 The editor opens any UTF-8 file. Arabic is shaped into its contextual forms and
 laid out with the Unicode bidi algorithm: runs are ordered visually while the
 line box stays anchored at the left, and the cursor and selection still count
-logical characters. Arrow keys move logically. XeLaTeX projects can then set
+logical characters. The same shaping is used for Arabic section titles in the
+status breadcrumb and outline. Arrow keys move logically. XeLaTeX projects can then set
 Arabic with `fontspec` and Amiri from Shelf. Opening a `.tex` file discovers its
 root, so an included section opens inside the paper that includes it. The Files tab shows
 the workspace tree; `r` makes a selected document the root and `f` filters the
