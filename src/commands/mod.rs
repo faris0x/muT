@@ -77,6 +77,8 @@ pub const COPY: &str = "edit.copy";
 pub const CUT: &str = "edit.cut";
 pub const PASTE: &str = "edit.paste";
 pub const FIND: &str = "edit.find";
+pub const FIND_NEXT: &str = "edit.find_next";
+pub const FIND_PREVIOUS: &str = "edit.find_previous";
 pub const REPLACE: &str = "edit.replace";
 pub const NEWLINE: &str = "edit.newline";
 pub const TAB: &str = "edit.tab";
@@ -311,8 +313,20 @@ pub static REGISTRY: &[CommandSpec] = &[
         keys: &[Chord::new(KeyCode::Char('f'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
+        id: FIND_NEXT,
+        title: "Find next",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::F(3), KeyModifiers::NONE)],
+    },
+    CommandSpec {
+        id: FIND_PREVIOUS,
+        title: "Find previous",
+        category: Category::Edit,
+        keys: &[Chord::new(KeyCode::F(3), KeyModifiers::SHIFT)],
+    },
+    CommandSpec {
         id: REPLACE,
-        title: "Replace all",
+        title: "Replace",
         category: Category::Edit,
         keys: &[Chord::new(KeyCode::Char('r'), KeyModifiers::CONTROL)],
     },

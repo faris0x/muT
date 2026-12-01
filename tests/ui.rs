@@ -380,3 +380,24 @@ fn dirty_close_card_offers_save_discard_and_cancel() {
     assert!(text.contains("Discard"));
     assert!(text.contains("Cancel"));
 }
+
+#[test]
+fn settings_describes_the_hovered_field() {
+    let mut app = App::with_size(None, 100, 30);
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Tab));
+    let buffer = render(&app, 100, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Spaces inserted by Tab"));
+    assert!(text.contains("↑/↓ field"));
+}
+
+#[test]
+fn about_shows_the_github_link() {
+    let mut app = App::with_size(None, 100, 30);
+    app.handle_key(key(KeyCode::Esc));
+    let buffer = render(&app, 100, 30);
+    let text = text(&buffer);
+    assert!(text.contains("github.com/faris0x/muT"));
+    assert!(text.contains("g GitHub"));
+}

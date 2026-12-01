@@ -46,6 +46,8 @@ pub struct FileDialogState {
     pub selected: usize,
     /// The original path for Rename.
     pub source: Option<PathBuf>,
+    /// A directory above which the dialog may not navigate.
+    pub boundary: Option<PathBuf>,
     /// A prefilled name is replaced by the first typed character.
     pub replace_on_type: bool,
 }
@@ -64,6 +66,7 @@ impl FileDialogState {
             entries: Vec::new(),
             selected: 0,
             source: None,
+            boundary: None,
             replace_on_type,
         };
         state.refresh();
@@ -86,11 +89,17 @@ impl FileDialogState {
     pub fn refresh(&mut self) {
         self.entries.clear();
         if let Some(parent) = self.directory.parent() {
-            self.entries.push(FileEntry {
-                name: "..".to_string(),
-                path: parent.to_path_buf(),
-                is_dir: true,
-            });
+            let allowed = self
+                .boundary
+                .as_ref()
+                .is_none_or(|boundary| parent.starts_with(boundary));
+            if allowed {
+                self.entries.push(FileEntry {
+                    name: "..".to_string(),
+                    path: parent.to_path_buf(),
+                    is_dir: true,
+                });
+            }
         }
         let Ok(read) = std::fs::read_dir(&self.directory) else {
             return;
@@ -156,6 +165,13 @@ impl FileDialogState {
             self.replace_on_type = false;
             return false;
         }
+        if self
+            .boundary
+            .as_ref()
+            .is_some_and(|boundary| !entry.path.starts_with(boundary))
+        {
+            return false;
+        }
         self.directory = entry.path.clone();
         self.input.clear();
         self.refresh();
@@ -163,11 +179,19 @@ impl FileDialogState {
     }
 
     pub fn parent(&mut self) {
-        if let Some(parent) = self.directory.parent() {
-            self.directory = parent.to_path_buf();
-            self.input.clear();
-            self.refresh();
+        let Some(parent) = self.directory.parent() else {
+            return;
+        };
+        if self
+            .boundary
+            .as_ref()
+            .is_some_and(|boundary| !parent.starts_with(boundary))
+        {
+            return;
         }
+        self.directory = parent.to_path_buf();
+        self.input.clear();
+        self.refresh();
     }
 
     pub fn complete(&mut self) -> bool {
@@ -301,6 +325,19 @@ mod tests {
         state.input.clear();
         state.selected = 2;
         assert_eq!(state.target(), Some(dir.join("paper.tex")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_boundary_stops_parent_navigation() {
+        let dir = temp("boundary");
+        let nested = dir.join("chapters");
+        let mut state = FileDialogState::new(FileMode::NewFile, nested.clone(), String::new());
+        state.boundary = Some(dir.clone());
+        state.parent();
+        assert_eq!(state.directory, dir.canonicalize().unwrap());
+        state.parent();
+        assert_eq!(state.directory, dir.canonicalize().unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 

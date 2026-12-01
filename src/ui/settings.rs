@@ -17,6 +17,7 @@ use crate::ui::card;
 use crate::ui::theme;
 
 const TABS: [&str; 5] = ["About", "Editor", "Build", "Appearance", "Keys"];
+pub const GITHUB_URL: &str = "https://github.com/faris0x/muT";
 const LOGO_ROWS_MAX: u16 = 6;
 const ABOUT_TEXT_ROWS: u16 = 5;
 
@@ -84,9 +85,9 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     } else if state.tab == 4 {
         " Enter rebind   ↑/↓ select   Tab section   Esc close".to_string()
     } else if state.tab == 0 {
-        " Tab section   Esc close".to_string()
+        " g GitHub   Tab section   Esc close".to_string()
     } else {
-        " Tab section   ←/→ field   ↑/↓ or Enter change   Esc close".to_string()
+        " Tab section   ↑/↓ field   ←/→ or Enter change   Esc close".to_string()
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -140,6 +141,14 @@ fn render_about(app: &App, frame: &mut Frame, area: Rect) {
     lines.push(Line::from(Span::styled(
         "Licensed AGPL-3.0 only",
         Style::default().fg(theme.fg).bg(theme.bg),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        GITHUB_URL,
+        Style::default()
+            .fg(theme.accent)
+            .bg(theme.bg)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
     )));
 
     let (block, _) = about_layout(area);
@@ -292,6 +301,10 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
             ),
             Line::from(""),
             Line::from(Span::styled(
+                format!("  {}", description(1, state.field)),
+                Style::default().fg(theme.dim).bg(theme.bg),
+            )),
+            Line::from(Span::styled(
                 "  Changes apply at once and save to the user config.",
                 Style::default().fg(theme.dim).bg(theme.bg),
             )),
@@ -316,11 +329,11 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
             )),
             Line::from(""),
             Line::from(Span::styled(
-                "  Shell escape, engine and entrypoints live in mutproject.toml.",
+                format!("  {}", description(2, state.field)),
                 Style::default().fg(theme.dim).bg(theme.bg),
             )),
             Line::from(Span::styled(
-                "  They are project files, so they are not edited here.",
+                "  Shell escape, engine and entrypoints live in mutproject.toml.",
                 Style::default().fg(theme.dim).bg(theme.bg),
             )),
         ],
@@ -343,13 +356,29 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
             }
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
-                "  Left and Right apply the theme immediately.",
+                format!("  {}", description(3, state.field)),
                 Style::default().fg(theme.dim).bg(theme.bg),
             )));
             lines
         }
     };
     frame.render_widget(Paragraph::new(lines).style(base), area);
+}
+
+fn description(tab: usize, field: usize) -> &'static str {
+    match (tab, field) {
+        (1, 0) => "Spaces inserted by Tab and shown for a tab character.",
+        (1, 1) => "Rows kept above and below the cursor while scrolling.",
+        (1, 2) => "Show the context-aware completion popup while typing.",
+        (1, 3) => "Show the dim completion suffix after the cursor.",
+        (1, 4) => "Save buffers with a path after a quiet pause.",
+        (1, 5) => "Write crash snapshots and offer them at the next start.",
+        (1, 6) => "Quiet time before an automatic save, in milliseconds.",
+        (2, 0) => "Rebuild the document automatically after edits.",
+        (2, 1) => "Quiet time before an automatic build, in milliseconds.",
+        (3, _) => "Colour theme. Left and Right cycle it immediately.",
+        _ => "Changes apply at once and save to the user config.",
+    }
 }
 
 fn render_keys(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {

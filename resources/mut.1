@@ -50,9 +50,10 @@ to edit again.
 .PP
 Esc in the editor opens Settings. The About tab shows the version, credit and
 licence; Editor, Build and Appearance change live values; Keys rebinds a
-command by pressing Enter and then a chord. The Editor tab also turns the
-completion popup, inline ghost text, auto-save, the auto-save delay and crash
-recovery on or off. Saves are atomic and the first save of a path in a session
+command by pressing Enter and then a chord. The description under the fields explains the selected setting. The Editor tab
+also turns the completion popup, inline ghost text, auto-save, the auto-save
+delay and crash recovery on or off. Press \fBg\fR on About to open the GitHub
+page. Saves are atomic and the first save of a path in a session
 keeps a backup in the cache. Modified buffers leave crash snapshots, offered
 by a recovery card at the next start. Settings are written to the user
 config only, never to a project file.
@@ -124,6 +125,12 @@ Save the document under a new name.
 .TP
 .B Ctrl+O
 Open a file.
+.TP
+.B Ctrl+F / F3 / Shift+F3
+Find, find next and find previous.
+.TP
+.B Ctrl+R
+Replace one match at a time.
 .TP
 .B Ctrl+B
 Build the document.

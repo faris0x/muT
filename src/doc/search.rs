@@ -55,6 +55,25 @@ pub fn find_from(text: &str, query: &str, from: usize) -> Option<usize> {
         .map(|offset| text[..offset].chars().count())
 }
 
+/// Character offset of the match at or before `from`, wrapping once.
+pub fn find_back_from(text: &str, query: &str, from: usize) -> Option<usize> {
+    if query.is_empty() {
+        return None;
+    }
+    let total = text.chars().count();
+    let from = from.min(total);
+    let byte = text
+        .char_indices()
+        .nth(from)
+        .map_or(text.len(), |(byte, _)| byte);
+    if let Some(offset) = text[..byte].rfind(query) {
+        return Some(text[..offset].chars().count());
+    }
+    text[byte..]
+        .rfind(query)
+        .map(|offset| text[..byte + offset].chars().count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +119,14 @@ mod tests {
         assert_eq!(find_from(text, "alpha", 12), Some(0));
         assert_eq!(find_from(text, "missing", 0), None);
         assert_eq!(find_from(text, "", 0), None);
+    }
+
+    #[test]
+    fn backward_find_wraps() {
+        let text = "alpha beta alpha";
+        assert_eq!(find_back_from(text, "alpha", 10), Some(0));
+        assert_eq!(find_back_from(text, "alpha", 11), Some(0));
+        assert_eq!(find_back_from(text, "alpha", 0), Some(11));
     }
 
     #[test]

@@ -223,17 +223,17 @@ fn render_problems(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         return;
     }
 
-    let visible = usize::from(area.height);
-    let offset = app
-        .inspector
-        .selected
-        .saturating_sub(visible.saturating_sub(1));
     let width = usize::from(area.width);
-    let mut lines = Vec::with_capacity(visible);
-
-    for (index, problem) in app.problems.iter().enumerate().skip(offset).take(visible) {
-        let selected = index == app.inspector.selected && app.focus == Focus::Inspector;
-        let background = if selected {
+    let visible = usize::from(area.height);
+    let mut blocks: Vec<(usize, Vec<Line>)> = Vec::with_capacity(app.problems.len());
+    let mut selected_start = 0;
+    let mut selected_len = 1;
+    for (index, problem) in app.problems.iter().enumerate() {
+        let selected = index == app.inspector.selected;
+        if selected {
+            selected_start = blocks.iter().map(|(_, lines)| lines.len()).sum();
+        }
+        let background = if selected && app.focus == Focus::Inspector {
             theme.selection_bg
         } else {
             theme.bg
@@ -242,34 +242,55 @@ fn render_problems(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
             Severity::Error => theme.err,
             Severity::Warning => theme.warn,
         };
+        let prefix = format!(" {:>5} ", problem.line + 1);
         let label = problem
             .path
             .as_ref()
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let message = problem
-            .message
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(width.saturating_sub(9))
-            .collect::<String>();
-        let message = if label.is_empty() {
-            message
+        let message = problem.message.lines().next().unwrap_or_default();
+        let text = if label.is_empty() {
+            message.to_string()
         } else {
             format!("{label}: {message}")
         };
-        lines.push(Line::from(vec![
-            Span::styled(
-                format!(" {:>5} ", problem.line + 1),
-                Style::default().fg(theme.dim).bg(background),
-            ),
-            Span::styled(message, Style::default().fg(colour).bg(background)),
-        ]));
+        let wrapped = wrap_text(&text, width.saturating_sub(prefix.chars().count()).max(1));
+        let block_len = wrapped.len().max(1);
+        let mut lines = Vec::with_capacity(block_len);
+        for (line_index, part) in wrapped.into_iter().enumerate() {
+            let mut text = if line_index == 0 {
+                format!("{prefix}{part}")
+            } else {
+                format!("{}{part}", " ".repeat(prefix.chars().count()))
+            };
+            let length = text.chars().count();
+            if length > width {
+                text = text.chars().take(width).collect();
+            } else if length < width {
+                text.push_str(&" ".repeat(width - length));
+            }
+            lines.push(Line::from(Span::styled(
+                text,
+                Style::default().fg(colour).bg(background),
+            )));
+        }
+        if selected {
+            selected_len = block_len;
+        }
+        blocks.push((block_len, lines));
     }
 
+    let total: usize = blocks.iter().map(|(length, _)| *length).sum();
+    let offset = selected_start
+        .saturating_sub(visible.saturating_sub(selected_len.max(1)) / 2)
+        .min(total.saturating_sub(visible));
+    let lines: Vec<Line> = blocks
+        .into_iter()
+        .flat_map(|(_, lines)| lines)
+        .skip(offset)
+        .take(visible)
+        .collect();
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(theme.bg)),
         area,
@@ -290,13 +311,9 @@ fn render_log(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     }
 
     let visible = usize::from(area.height);
-    let total = app.build_log.len();
-    let end = total.saturating_sub(app.inspector.log_scroll).min(total);
-    let start = end.saturating_sub(visible);
-    let width = usize::from(area.width);
-
-    let mut lines = Vec::with_capacity(end - start);
-    for line in &app.build_log[start..end] {
+    let width = usize::from(area.width).saturating_sub(1).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    for line in &app.build_log {
         let colour = if line.starts_with('!') {
             theme.err
         } else if line.contains("Warning") {
@@ -304,17 +321,73 @@ fn render_log(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         } else {
             theme.dim
         };
-        let text: String = line.chars().take(width.saturating_sub(1)).collect();
-        lines.push(Line::from(Span::styled(
-            format!(" {text}"),
-            Style::default().fg(colour).bg(theme.bg),
-        )));
+        for part in wrap_text(line, width) {
+            let mut text = format!(" {part}");
+            let length = text.chars().count();
+            if length > width + 1 {
+                text = text.chars().take(width + 1).collect();
+            }
+            lines.push(Line::from(Span::styled(
+                text,
+                Style::default().fg(colour).bg(theme.bg),
+            )));
+        }
     }
-
+    let total = lines.len();
+    let end = total.saturating_sub(app.inspector.log_scroll).min(total);
+    let start = end.saturating_sub(visible);
+    let shown = lines
+        .into_iter()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(theme.bg)),
+        Paragraph::new(shown).style(Style::default().bg(theme.bg)),
         area,
     );
+}
+
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let word_len = word.chars().count();
+        if current.is_empty() {
+            if word_len <= width {
+                current.push_str(word);
+            } else {
+                let chars: Vec<char> = word.chars().collect();
+                for chunk in chars.chunks(width) {
+                    lines.push(chunk.iter().collect());
+                }
+            }
+            continue;
+        }
+        if current.chars().count() + 1 + word_len <= width {
+            current.push(' ');
+            current.push_str(word);
+            continue;
+        }
+        lines.push(std::mem::take(&mut current));
+        if word_len <= width {
+            current.push_str(word);
+        } else {
+            let chars: Vec<char> = word.chars().collect();
+            for chunk in chars.chunks(width) {
+                lines.push(chunk.iter().collect());
+            }
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 fn render_files(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
@@ -561,6 +634,15 @@ fn render_preview(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lines_wrap_to_the_width() {
+        let wrapped = wrap_text("a very long line that must wrap several times over", 12);
+        assert!(wrapped.len() > 1);
+        for line in wrapped {
+            assert!(line.chars().count() <= 12, "{line}");
+        }
+    }
 
     #[test]
     fn hint_groups_wrap_without_splitting_a_group() {

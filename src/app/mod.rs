@@ -111,6 +111,14 @@ pub enum DirtyAction {
 }
 
 #[derive(Debug)]
+pub struct ReplaceState {
+    pub query: String,
+    pub replacement: String,
+    pub next: Option<usize>,
+    pub origin: usize,
+    pub replaced: usize,
+}
+
 pub struct RecoveryState {
     pub entries: Vec<Snapshot>,
     pub selected: usize,
@@ -152,6 +160,7 @@ pub enum Overlay {
     Buffers(BufferListState),
     Dirty(DirtyState),
     Recovery(RecoveryState),
+    Replace(ReplaceState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +410,8 @@ pub struct Prompt {
     pub input: String,
     pub action: PromptAction,
     pub query: String,
+    /// The first typed character replaces the prefilled input.
+    pub select_all: bool,
 }
 
 /// An open buffer that is not the active one. The active document lives in
@@ -520,6 +531,7 @@ pub struct App {
     backed_up: HashSet<PathBuf>,
     recovered_ids: HashSet<u64>,
     recovery_checked: bool,
+    last_search: String,
 }
 
 impl App {
@@ -679,6 +691,7 @@ impl App {
             backed_up: HashSet::new(),
             recovered_ids: HashSet::new(),
             recovery_checked: false,
+            last_search: String::new(),
         };
         app.history.mark_saved();
         app.rebuild_wrap();
@@ -1697,7 +1710,9 @@ impl App {
             commands::COPY => self.copy(),
             commands::CUT => self.cut(),
             commands::PASTE => self.paste(),
-            commands::FIND => self.open_prompt(PromptAction::Find, "Find: "),
+            commands::FIND => self.open_find_prompt(),
+            commands::FIND_NEXT => self.find_again(true),
+            commands::FIND_PREVIOUS => self.find_again(false),
             commands::PALETTE => self.open_palette(),
             commands::HELP => self.open_help(),
             commands::LICENSE => {
@@ -1714,7 +1729,7 @@ impl App {
             commands::INSPECTOR_FILES => self.show_inspector(InspectorTab::Files),
             commands::INSPECTOR_OUTLINE => self.show_inspector(InspectorTab::Outline),
             commands::INSPECTOR_GIT => self.show_inspector(InspectorTab::Git),
-            commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
+            commands::REPLACE => self.open_replace_prompt(),
             commands::NEWLINE => self.smart_newline(),
             commands::TAB => {
                 let spaces = " ".repeat(self.config.editor.tab_width);
@@ -2016,17 +2031,44 @@ impl App {
                 true
             }
             KeyCode::Right => {
-                if entry.is_dir && !self.workspace_contains_expanded(&entry.path) {
-                    self.workspace.toggle(&entry.path);
+                if entry.is_dir {
+                    if !self.workspace_contains_expanded(&entry.path) {
+                        self.workspace.toggle(&entry.path);
+                    }
+                    if let Some(index) = self
+                        .workspace
+                        .entries()
+                        .iter()
+                        .position(|candidate| candidate.path == entry.path)
+                    {
+                        if self
+                            .workspace
+                            .entries()
+                            .get(index + 1)
+                            .is_some_and(|next| next.depth > entry.depth)
+                        {
+                            self.workspace.selected = index + 1;
+                        }
+                    }
                 }
                 true
             }
             KeyCode::Left => {
                 if entry.is_dir && self.workspace_contains_expanded(&entry.path) {
                     self.workspace.toggle(&entry.path);
-                } else {
-                    self.workspace
-                        .expand_to(entry.path.parent().unwrap_or(&entry.path));
+                    return true;
+                }
+                if let Some(parent) = entry.path.parent() {
+                    if parent.starts_with(self.workspace.root()) && parent != entry.path {
+                        if let Some(index) = self
+                            .workspace
+                            .entries()
+                            .iter()
+                            .position(|candidate| candidate.path == parent)
+                        {
+                            self.workspace.selected = index;
+                        }
+                    }
                 }
                 true
             }
@@ -3370,6 +3412,32 @@ impl App {
                 }
                 _ => {}
             },
+            Overlay::Replace(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    let done = self.replace_current(state);
+                    if done {
+                        self.set_message(format!("Replaced {}", state.replaced));
+                        close = true;
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Right => {
+                    let done = self.skip_replace(state);
+                    if done {
+                        self.set_message(format!("Replaced {}", state.replaced));
+                        close = true;
+                    }
+                }
+                KeyCode::Char('a') => {
+                    let count = self.replace_remaining(state);
+                    self.set_message(format!(
+                        "Replaced {count} remaining, {} total",
+                        state.replaced
+                    ));
+                    close = true;
+                }
+                _ => {}
+            },
             Overlay::ResetKeys => match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Enter => {
@@ -3508,54 +3576,61 @@ impl App {
             _ => {}
         }
 
+        if state.tab == 0 && key.code == KeyCode::Char('g') {
+            match webbrowser::open(crate::ui::settings::GITHUB_URL) {
+                Ok(()) => self.set_message("Opening GitHub"),
+                Err(error) => self.set_message(format!("Cannot open the browser: {error}")),
+            }
+            return false;
+        }
+
         match state.tab {
             1 => {
                 match key.code {
-                    KeyCode::Left => {
+                    KeyCode::Up => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Right => {
+                    KeyCode::Down => {
                         state.field = (state.field + 1).min(6);
                     }
-                    KeyCode::Up | KeyCode::Enter => match state.field {
-                        0 => {
-                            self.config.editor.tab_width =
-                                (self.config.editor.tab_width + 1).min(16);
-                            self.rebuild_wrap();
-                            self.ensure_visible();
+                    KeyCode::Left | KeyCode::Right => {
+                        let forward = key.code == KeyCode::Right;
+                        match state.field {
+                            0 => {
+                                self.config.editor.tab_width = if forward {
+                                    (self.config.editor.tab_width + 1).min(16)
+                                } else {
+                                    self.config.editor.tab_width.saturating_sub(1).max(1)
+                                };
+                                self.rebuild_wrap();
+                                self.ensure_visible();
+                            }
+                            1 => {
+                                self.config.editor.scrolloff = if forward {
+                                    (self.config.editor.scrolloff + 1).min(20)
+                                } else {
+                                    self.config.editor.scrolloff.saturating_sub(1)
+                                };
+                            }
+                            2 => self.config.editor.suggestions = !self.config.editor.suggestions,
+                            3 => self.config.editor.ghost_text = !self.config.editor.ghost_text,
+                            4 => self.config.editor.auto_save = !self.config.editor.auto_save,
+                            5 => self.config.editor.recovery = !self.config.editor.recovery,
+                            _ => {
+                                self.config.editor.auto_save_ms = if forward {
+                                    (self.config.editor.auto_save_ms + 250).min(30_000)
+                                } else {
+                                    self.config.editor.auto_save_ms.saturating_sub(250).max(500)
+                                };
+                            }
                         }
-                        1 => {
-                            self.config.editor.scrolloff =
-                                (self.config.editor.scrolloff + 1).min(20);
-                        }
+                    }
+                    KeyCode::Enter => match state.field {
                         2 => self.config.editor.suggestions = !self.config.editor.suggestions,
                         3 => self.config.editor.ghost_text = !self.config.editor.ghost_text,
                         4 => self.config.editor.auto_save = !self.config.editor.auto_save,
                         5 => self.config.editor.recovery = !self.config.editor.recovery,
-                        _ => {
-                            self.config.editor.auto_save_ms =
-                                (self.config.editor.auto_save_ms + 250).min(30_000);
-                        }
-                    },
-                    KeyCode::Down => match state.field {
-                        0 => {
-                            self.config.editor.tab_width =
-                                self.config.editor.tab_width.saturating_sub(1).max(1);
-                            self.rebuild_wrap();
-                            self.ensure_visible();
-                        }
-                        1 => {
-                            self.config.editor.scrolloff =
-                                self.config.editor.scrolloff.saturating_sub(1);
-                        }
-                        2 => self.config.editor.suggestions = !self.config.editor.suggestions,
-                        3 => self.config.editor.ghost_text = !self.config.editor.ghost_text,
-                        4 => self.config.editor.auto_save = !self.config.editor.auto_save,
-                        5 => self.config.editor.recovery = !self.config.editor.recovery,
-                        _ => {
-                            self.config.editor.auto_save_ms =
-                                self.config.editor.auto_save_ms.saturating_sub(250).max(500);
-                        }
+                        _ => {}
                     },
                     _ => {}
                 }
@@ -3566,43 +3641,43 @@ impl App {
             }
             2 => {
                 match key.code {
-                    KeyCode::Left => {
+                    KeyCode::Up => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Right => {
+                    KeyCode::Down => {
                         state.field = (state.field + 1).min(1);
                     }
-                    KeyCode::Up => match state.field {
-                        0 => {
-                            self.config.build.auto = !self.config.build.auto;
-                            if !self.config.build.auto {
-                                self.build_due = None;
+                    KeyCode::Left | KeyCode::Right => {
+                        let forward = key.code == KeyCode::Right;
+                        match state.field {
+                            0 => {
+                                self.config.build.auto = forward;
+                                if !self.config.build.auto {
+                                    self.build_due = None;
+                                }
+                            }
+                            _ => {
+                                self.config.build.delay_ms = if forward {
+                                    (self.config.build.delay_ms + 50).min(5000)
+                                } else {
+                                    self.config.build.delay_ms.saturating_sub(50).max(50)
+                                };
                             }
                         }
-                        _ => {
-                            self.config.build.delay_ms =
-                                (self.config.build.delay_ms + 50).min(5000);
+                    }
+                    KeyCode::Enter if state.field == 0 => {
+                        self.config.build.auto = !self.config.build.auto;
+                        if !self.config.build.auto {
+                            self.build_due = None;
                         }
-                    },
-                    KeyCode::Down => match state.field {
-                        0 => {
-                            self.config.build.auto = !self.config.build.auto;
-                            if !self.config.build.auto {
-                                self.build_due = None;
-                            }
-                        }
-                        _ => {
-                            self.config.build.delay_ms =
-                                self.config.build.delay_ms.saturating_sub(50).max(50);
-                        }
-                    },
+                    }
                     _ => {}
                 }
                 self.persist_settings();
             }
             3 => match key.code {
-                KeyCode::Up | KeyCode::Left => self.cycle_theme(false),
-                KeyCode::Down | KeyCode::Right | KeyCode::Enter => self.cycle_theme(true),
+                KeyCode::Left => self.cycle_theme(false),
+                KeyCode::Right | KeyCode::Enter => self.cycle_theme(true),
                 _ => {}
             },
             4 => match key.code {
@@ -3808,6 +3883,7 @@ impl App {
             KeyCode::Enter => self.finish_prompt(),
             KeyCode::Backspace => {
                 if let Some(prompt) = &mut self.prompt {
+                    prompt.select_all = false;
                     prompt.input.pop();
                 }
             }
@@ -3820,11 +3896,142 @@ impl App {
                 if key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT =>
             {
                 if let Some(prompt) = &mut self.prompt {
+                    if prompt.select_all {
+                        prompt.input.clear();
+                        prompt.select_all = false;
+                    }
                     prompt.input.push(ch);
                 }
             }
             _ => {}
         }
+    }
+
+    fn open_find_prompt(&mut self) {
+        self.prompt = Some(Prompt {
+            label: "Find: ",
+            input: self.last_search.clone(),
+            action: PromptAction::Find,
+            query: String::new(),
+            select_all: !self.last_search.is_empty(),
+        });
+    }
+
+    fn open_replace_prompt(&mut self) {
+        self.prompt = Some(Prompt {
+            label: "Replace: ",
+            input: self.last_search.clone(),
+            action: PromptAction::ReplaceQuery,
+            query: String::new(),
+            select_all: !self.last_search.is_empty(),
+        });
+    }
+
+    fn find_again(&mut self, forward: bool) {
+        if self.last_search.is_empty() {
+            self.open_find_prompt();
+            return;
+        }
+        let query = self.last_search.clone();
+        let from = self.cursor.char_index(&self.buffer);
+        let text = self.buffer.text();
+        let found = if forward {
+            search::find_from(&text, &query, from)
+        } else {
+            search::find_back_from(&text, &query, from.saturating_sub(1))
+        };
+        let Some(found) = found else {
+            self.set_message(format!("Not found: {query}"));
+            return;
+        };
+        let anchor = self.cursor_at_char(found);
+        self.anchor = Some(anchor);
+        self.cursor = self.cursor_at_char(found + query.chars().count());
+        self.goal = None;
+        self.ensure_visible();
+        self.set_message(format!("Found \"{query}\""));
+    }
+
+    fn start_replace(&mut self, query: String, replacement: String) {
+        if query.is_empty() {
+            self.set_message("No search term");
+            return;
+        }
+        let origin = self.cursor.char_index(&self.buffer);
+        let text = self.buffer.text();
+        let Some(next) = search::find_from(&text, &query, origin) else {
+            self.set_message(format!("Not found: {query}"));
+            return;
+        };
+        self.last_search.clone_from(&query);
+        self.overlay = Some(Overlay::Replace(ReplaceState {
+            query,
+            replacement,
+            next: Some(next),
+            origin,
+            replaced: 0,
+        }));
+        self.dirty = true;
+    }
+
+    fn replace_current(&mut self, state: &mut ReplaceState) -> bool {
+        let Some(start) = state.next else {
+            return true;
+        };
+        let query_len = state.query.chars().count();
+        let end = start + query_len;
+        if self.buffer.text_range(start, end) != state.query {
+            state.next = search::find_from(&self.buffer.text(), &state.query, start + 1);
+            return state.next.is_none();
+        }
+        let before = self.cursor;
+        self.buffer.remove(start, end);
+        self.buffer.insert(start, &state.replacement);
+        let after = self.cursor_at_char(start + state.replacement.chars().count());
+        self.cursor = after;
+        self.anchor = None;
+        self.record(
+            start,
+            state.query.clone(),
+            state.replacement.clone(),
+            before,
+            after,
+            Group::Other,
+        );
+        state.replaced += 1;
+        let next = search::find_from(
+            &self.buffer.text(),
+            &state.query,
+            start + state.replacement.chars().count(),
+        );
+        state.next = next.filter(|next| *next > start);
+        self.goal = None;
+        self.ensure_visible();
+        self.schedule_build();
+        self.schedule_completion();
+        self.schedule_failure_safety();
+        self.dirty = true;
+        state.next.is_none()
+    }
+
+    fn skip_replace(&mut self, state: &mut ReplaceState) -> bool {
+        let Some(start) = state.next else {
+            return true;
+        };
+        let next = search::find_from(
+            &self.buffer.text(),
+            &state.query,
+            start + state.query.chars().count(),
+        );
+        state.next = next.filter(|next| *next > start);
+        state.next.is_none()
+    }
+
+    fn replace_remaining(&mut self, state: &mut ReplaceState) -> usize {
+        let count = self.replace_all(&state.query, &state.replacement);
+        state.replaced += count;
+        state.next = None;
+        count
     }
 
     fn open_prompt(&mut self, action: PromptAction, label: &'static str) {
@@ -3833,6 +4040,7 @@ impl App {
             input: String::new(),
             action,
             query: String::new(),
+            select_all: false,
         });
     }
 
@@ -3841,7 +4049,14 @@ impl App {
             return;
         };
         match prompt.action {
-            PromptAction::Find => self.find_next(&prompt.input),
+            PromptAction::Find => {
+                if prompt.input.is_empty() {
+                    self.set_message("No search term");
+                } else {
+                    self.last_search.clone_from(&prompt.input);
+                    self.find_next(&prompt.input);
+                }
+            }
             PromptAction::ReplaceQuery => {
                 if prompt.input.is_empty() {
                     self.set_message("No search term");
@@ -3852,15 +4067,11 @@ impl App {
                     input: String::new(),
                     action: PromptAction::ReplaceWhole,
                     query: prompt.input,
+                    select_all: false,
                 });
             }
             PromptAction::ReplaceWhole => {
-                let count = self.replace_all(&prompt.query, &prompt.input);
-                if count == 0 {
-                    self.set_message("Not found");
-                } else {
-                    self.set_message(format!("Replaced {count}"));
-                }
+                self.start_replace(prompt.query, prompt.input);
             }
             PromptAction::FileFilter => {
                 self.workspace.set_filter(prompt.input);
@@ -4792,6 +5003,15 @@ impl App {
         self.completion = None;
         let mut dialog = FileDialogState::new(mode, directory, input);
         dialog.source = source;
+        if matches!(
+            mode,
+            FileMode::NewFile | FileMode::NewFolder | FileMode::Rename
+        ) {
+            let root = self.workspace.root();
+            if !root.as_os_str().is_empty() {
+                dialog.boundary = Some(root.to_path_buf());
+            }
+        }
         self.overlay = Some(Overlay::FileDialog(dialog));
         self.dirty = true;
     }
@@ -6155,6 +6375,8 @@ mod tests {
             app.handle_key(key(KeyCode::Char(ch)));
         }
         app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(app.overlay(), Some(Overlay::Replace(_))));
+        app.handle_key(key(KeyCode::Char('a')));
         assert_eq!(app.buffer.text(), "qux bar qux");
 
         app.handle_key(ctrl('z'));
@@ -6406,17 +6628,17 @@ mod tests {
         app.focus = Focus::Editor;
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
 
-        // Editor: up and down change the selected field.
+        // Editor: left and right change the selected field.
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let before = app.config.editor.tab_width;
-        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_eq!(app.config.editor.tab_width, before + 1);
 
-        // Appearance: up cycles the theme.
+        // Appearance: left and right cycle the theme.
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         let before = app.config.theme.name.clone();
-        app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         assert_ne!(app.config.theme.name, before);
         assert_ne!(app.theme.bg, crate::ui::theme::by_name(&before).bg);
     }
@@ -7084,7 +7306,7 @@ mod tests {
         };
         app.handle_key(key(KeyCode::Char('l')));
         assert_eq!(field(&app), 0);
-        app.handle_key(key(KeyCode::Right));
+        app.handle_key(key(KeyCode::Down));
         assert_eq!(field(&app), 1);
     }
     #[test]
@@ -7420,6 +7642,82 @@ mod tests {
         assert!(app
             .message()
             .is_some_and(|message| message.contains("Save")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn find_next_and_previous_advance_and_wrap() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("foo bar foo");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('f'));
+        for ch in "foo".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.selection_range(), Some((0, 3)));
+        app.handle_key(key(KeyCode::F(3)));
+        assert_eq!(app.selection_range(), Some((8, 11)));
+        app.handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::SHIFT));
+        assert_eq!(app.selection_range(), Some((0, 3)));
+    }
+
+    #[test]
+    fn replace_can_run_one_match_at_a_time() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("foo bar foo");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('r'));
+        for ch in "foo".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        for ch in "qux".chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+        app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(app.overlay(), Some(Overlay::Replace(_))));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.buffer.text(), "qux bar foo");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.buffer.text(), "qux bar qux");
+        assert!(app.overlay().is_none());
+    }
+
+    #[test]
+    fn files_right_enters_a_directory_and_left_returns() {
+        let dir = std::env::temp_dir().join(format!("mut-files-arrows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sections")).unwrap();
+        std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n").unwrap();
+        std::fs::write(dir.join("sections/a.tex"), "x\n").unwrap();
+        let mut app = app();
+        app.workspace = crate::fs::workspace::Workspace::discover(&dir);
+        let index = app
+            .workspace
+            .entries()
+            .iter()
+            .position(|entry| entry.path == dir.join("sections"))
+            .expect("sections entry");
+        app.workspace.selected = index;
+        assert!(app.file_action(KeyCode::Right));
+        assert_eq!(
+            app.workspace
+                .selected_entry()
+                .map(|entry| entry.path.clone()),
+            Some(dir.join("sections/a.tex"))
+        );
+        assert!(app.file_action(KeyCode::Left));
+        assert_eq!(
+            app.workspace
+                .selected_entry()
+                .map(|entry| entry.path.clone()),
+            Some(dir.join("sections"))
+        );
+        assert!(app.file_action(KeyCode::Left));
+        assert!(!app
+            .workspace
+            .expanded()
+            .any(|path| path == &dir.join("sections")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

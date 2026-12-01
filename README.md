@@ -50,8 +50,9 @@ card once per session and keeps working either way.
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+A` | Select all |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
-| `Ctrl+F` | Find |
-| `Ctrl+R` | Replace all |
+| `Ctrl+F` | Find, pre-filled with the last query |
+| `F3` / `Shift+F3` | Find next / previous |
+| `Ctrl+R` | Replace one match at a time |
 | `Ctrl+P` | Command palette |
 | `F1` | Keybindings |
 | `Ctrl+B` | Build the document |
@@ -159,11 +160,13 @@ typeset by the embedded engine in the active accent, inside a rounded square
 with a transparent background, then an empty line, the version, "Made with <3
 by Faris AlFarhan" with the heart in pastel pink, the licence, and a
 bottom-centred copyright. All four theme accents are typeset in the background
-at startup. Tab switches section, Left and Right pick a field, Up and Down
-change it. Editor handles tab width, scrolloff, the completion popup, the inline ghost text, auto-save, its delay and crash
-recovery, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
+at startup. Tab switches section, Up and Down pick a field, and Left and Right
+change it. The description under the fields explains the selected setting.
+Editor handles tab width, scrolloff, the completion popup, the inline ghost
+text, auto-save, its delay and crash recovery, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
 live, and Keys lists every command; Enter then a chord fully reassigns it, so
-the old key stops working. Ctrl+Alt+R opens a confirmation card before
+the old key stops working. Press `g` on About to open the GitHub page.
+Ctrl+Alt+R opens a confirmation card before
 clearing every override. Every change is written to
 `$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
 committing. The command palette's `License` opens the licence, `Alt+L`
