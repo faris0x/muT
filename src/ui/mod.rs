@@ -3,10 +3,12 @@
 
 //! Rendering: the framed editor, the inspector and the status line.
 
+pub mod buffers;
 pub mod card;
 pub mod commit;
 pub mod complete;
 pub mod confirm;
+pub mod dirty;
 pub mod editor;
 pub mod file_dialog;
 pub mod help;
@@ -99,6 +101,8 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::ResetKeys => reset::render(app, frame, area),
             Overlay::FileDialog(state) => file_dialog::render(app, frame, area, state),
             Overlay::Confirm(state) => confirm::render(app, frame, area, state),
+            Overlay::Buffers(state) => buffers::render(app, frame, area, state),
+            Overlay::Dirty(state) => dirty::render(app, frame, area, state),
         }
     }
 

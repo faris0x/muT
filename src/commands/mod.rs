@@ -61,9 +61,14 @@ pub const INSPECTOR_PREVIEW: &str = "view.inspector_preview";
 pub const INSPECTOR_FILES: &str = "view.inspector_files";
 pub const INSPECTOR_OUTLINE: &str = "view.inspector_outline";
 pub const INSPECTOR_GIT: &str = "view.inspector_git";
+pub const NEW: &str = "file.new";
+pub const CLOSE: &str = "file.close";
 pub const SAVE: &str = "file.save";
 pub const SAVE_AS: &str = "file.save_as";
 pub const OPEN: &str = "file.open";
+pub const BUFFER_NEXT: &str = "buffer.next";
+pub const BUFFER_PREVIOUS: &str = "buffer.previous";
+pub const BUFFER_LIST: &str = "buffer.list";
 pub const FILE_RELOAD: &str = "file.reload";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
@@ -141,6 +146,18 @@ pub static REGISTRY: &[CommandSpec] = &[
         keys: &[Chord::new(KeyCode::Char('b'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
+        id: NEW,
+        title: "New buffer",
+        category: Category::File,
+        keys: &[Chord::new(KeyCode::Char('n'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: CLOSE,
+        title: "Close buffer",
+        category: Category::File,
+        keys: &[Chord::new(KeyCode::Char('w'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
         id: SAVE,
         title: "Save",
         category: Category::File,
@@ -163,6 +180,27 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Open file",
         category: Category::File,
         keys: &[Chord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: BUFFER_NEXT,
+        title: "Next buffer",
+        category: Category::View,
+        keys: &[Chord::new(KeyCode::Tab, KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: BUFFER_PREVIOUS,
+        title: "Previous buffer",
+        category: Category::View,
+        keys: &[Chord::new(
+            KeyCode::Tab,
+            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+        )],
+    },
+    CommandSpec {
+        id: BUFFER_LIST,
+        title: "Switch buffer",
+        category: Category::View,
+        keys: &[],
     },
     CommandSpec {
         id: TOGGLE_INSPECTOR,

@@ -97,6 +97,25 @@ pub struct CommitState {
     pub files: Vec<git::FileStatus>,
 }
 
+#[derive(Debug, Default)]
+pub struct BufferListState {
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirtyAction {
+    Close,
+    Quit,
+}
+
+#[derive(Debug)]
+pub struct DirtyState {
+    pub action: DirtyAction,
+    pub subject: String,
+    pub detail: String,
+    pub selected: usize,
+}
+
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
     Overwrite(PathBuf),
@@ -120,6 +139,8 @@ pub enum Overlay {
     ResetKeys,
     FileDialog(FileDialogState),
     Confirm(ConfirmState),
+    Buffers(BufferListState),
+    Dirty(DirtyState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +150,12 @@ pub enum Focus {
 }
 
 /// The live completion popup: what is being completed and the filtered items.
+pub struct BufferInfo {
+    pub name: String,
+    pub modified: bool,
+    pub active: bool,
+}
+
 pub struct CompletionState {
     pub context: complete::Context,
     pub items: Vec<complete::Item>,
@@ -474,6 +501,9 @@ pub struct App {
     clipboard: String,
     prompt: Option<Prompt>,
     overlay: Option<Overlay>,
+    untitled_seq: u32,
+    pending_close: bool,
+    pending_quit: bool,
 }
 
 impl App {
@@ -625,6 +655,9 @@ impl App {
             clipboard: String::new(),
             prompt: None,
             overlay: None,
+            untitled_seq: 0,
+            pending_close: false,
+            pending_quit: false,
         };
         app.history.mark_saved();
         app.rebuild_wrap();
@@ -1310,7 +1343,7 @@ impl App {
                 .lookup(key)
                 .is_some_and(|spec| spec.id == commands::QUIT)
             {
-                self.running = false;
+                self.request_quit();
             } else {
                 self.handle_overlay_key(key);
             }
@@ -1325,7 +1358,7 @@ impl App {
                 .lookup(key)
                 .is_some_and(|spec| spec.id == commands::QUIT)
             {
-                self.running = false;
+                self.request_quit();
             } else {
                 self.handle_prompt_key(key);
             }
@@ -1619,8 +1652,13 @@ impl App {
     fn dispatch(&mut self, id: &str) {
         self.completion = None;
         match id {
-            commands::QUIT => self.running = false,
+            commands::QUIT => self.request_quit(),
             commands::REDRAW => self.dirty = true,
+            commands::NEW => self.new_buffer(),
+            commands::CLOSE => self.close_buffer(),
+            commands::BUFFER_NEXT => self.cycle_buffer(true),
+            commands::BUFFER_PREVIOUS => self.cycle_buffer(false),
+            commands::BUFFER_LIST => self.open_buffer_list(),
             commands::SAVE => self.save(),
             commands::SAVE_AS => self.open_file_dialog(FileMode::SaveAs),
             commands::OPEN => self.open_file_dialog(FileMode::Open),
@@ -2967,6 +3005,7 @@ impl App {
         let mut file_choice: Option<(FileMode, PathBuf, FileDialogState)> = None;
         let mut confirm_action: Option<ConfirmAction> = None;
         let mut restore_dialog: Option<FileDialogState> = None;
+        let mut dirty_request: Option<(DirtyAction, usize)> = None;
 
         match &mut overlay {
             Overlay::Palette(state) => match key.code {
@@ -3094,7 +3133,11 @@ impl App {
                 }
             }
             Overlay::FileDialog(state) => match key.code {
-                KeyCode::Esc => close = true,
+                KeyCode::Esc => {
+                    self.pending_close = false;
+                    self.pending_quit = false;
+                    close = true;
+                }
                 KeyCode::Up => state.move_selection(true),
                 KeyCode::Down => state.move_selection(false),
                 KeyCode::PageUp => state.page(true, 10),
@@ -3155,6 +3198,46 @@ impl App {
                 }
                 _ => {}
             },
+            Overlay::Buffers(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => state.selected = state.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    let last = self.buffers.len();
+                    state.selected = (state.selected + 1).min(last);
+                }
+                KeyCode::Enter => {
+                    let selected = state.selected;
+                    if selected == 0 {
+                        close = true;
+                    } else {
+                        self.switch_buffer_index(selected);
+                        close = true;
+                    }
+                }
+                _ => {}
+            },
+            Overlay::Dirty(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Left | KeyCode::Up => {
+                    state.selected = state.selected.saturating_sub(1);
+                }
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+                    state.selected = (state.selected + 1).min(2);
+                }
+                KeyCode::Enter => {
+                    dirty_request = Some((state.action, state.selected));
+                    close = true;
+                }
+                KeyCode::Char('s') => {
+                    dirty_request = Some((state.action, 0));
+                    close = true;
+                }
+                KeyCode::Char('d') => {
+                    dirty_request = Some((state.action, 1));
+                    close = true;
+                }
+                _ => {}
+            },
             Overlay::ResetKeys => match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Enter => {
@@ -3172,6 +3255,9 @@ impl App {
         }
         if let Some(dialog) = restore_dialog {
             self.overlay = Some(Overlay::FileDialog(dialog));
+        }
+        if let Some((action, choice)) = dirty_request {
+            self.dirty_choice(action, choice);
         }
         if let Some((mode, path, dialog)) = file_choice {
             self.overlay = None;
@@ -4033,6 +4119,252 @@ impl App {
             .collect()
     }
 
+    fn new_buffer(&mut self) {
+        if self.image.take().is_some() {
+            self.image_reset = true;
+        }
+        let reuse = self.buffer.path().is_none()
+            && self.buffer.text().is_empty()
+            && !self.buffer.modified();
+        if !reuse {
+            let previous = self.stash_active();
+            self.buffers.push(previous);
+        }
+        self.untitled_seq = self.untitled_seq.saturating_add(1);
+        let name = if self.untitled_seq == 1 {
+            "untitled".to_string()
+        } else {
+            format!("untitled {}", self.untitled_seq)
+        };
+        self.buffer = Buffer::new();
+        self.buffer.set_name(Some(name));
+        self.history = History::new();
+        self.cursor = Cursor::new();
+        self.scroll = 0;
+        self.anchor = None;
+        self.goal = None;
+        self.active_stamp = None;
+        self.focus = Focus::Editor;
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.prepare();
+        self.save_session();
+        self.schedule_completion();
+        self.dirty = true;
+    }
+
+    fn close_buffer(&mut self) {
+        if self.image.take().is_some() {
+            self.image_reset = true;
+            self.focus = Focus::Editor;
+            if let Some(document) = self.buffers.pop() {
+                self.apply_document(document);
+            }
+            self.dirty = true;
+            return;
+        }
+        if self.buffer.modified() {
+            let name = self.buffer.display_name();
+            self.overlay = Some(Overlay::Dirty(DirtyState {
+                action: DirtyAction::Close,
+                subject: format!("{name} has unsaved changes."),
+                detail: "Save before closing?".to_string(),
+                selected: 0,
+            }));
+            self.dirty = true;
+            return;
+        }
+        self.finish_close();
+    }
+
+    fn finish_close(&mut self) {
+        if self.image.take().is_some() {
+            self.image_reset = true;
+        }
+        if let Some(document) = self.buffers.pop() {
+            self.apply_document(document);
+            if let Some(path) = self.buffer.path().map(PathBuf::from) {
+                self.workspace.expand_to(&path);
+            }
+            self.rebuild_outline();
+            self.request_gutter();
+        } else {
+            self.untitled_seq = self.untitled_seq.saturating_add(1);
+            let name = if self.untitled_seq == 1 {
+                "untitled".to_string()
+            } else {
+                format!("untitled {}", self.untitled_seq)
+            };
+            self.buffer = Buffer::new();
+            self.buffer.set_name(Some(name));
+            self.history = History::new();
+            self.cursor = Cursor::new();
+            self.scroll = 0;
+            self.anchor = None;
+            self.goal = None;
+            self.active_stamp = None;
+            self.buffer.set_modified(false);
+            self.rebuild_wrap();
+            self.ensure_visible();
+            self.prepare();
+        }
+        self.focus = Focus::Editor;
+        self.save_session();
+        self.schedule_completion();
+        self.dirty = true;
+    }
+
+    fn close_active_for_save(&mut self) {
+        if self.pending_close {
+            self.pending_close = false;
+            self.finish_close();
+        }
+        if self.pending_quit {
+            self.pending_quit = false;
+            self.save_all_for_quit();
+        }
+    }
+
+    fn cycle_buffer(&mut self, forward: bool) {
+        if self.buffers.is_empty() {
+            self.set_message("No other open buffers");
+            return;
+        }
+        let document = if forward {
+            self.buffers.remove(0)
+        } else {
+            self.buffers.pop().unwrap_or_else(|| self.stash_active())
+        };
+        let previous = self.stash_active();
+        if forward {
+            self.buffers.push(previous);
+        } else {
+            self.buffers.insert(0, previous);
+        }
+        self.show_document(document);
+    }
+
+    fn open_buffer_list(&mut self) {
+        self.overlay = Some(Overlay::Buffers(BufferListState::default()));
+        self.dirty = true;
+    }
+
+    pub fn buffer_entries(&self) -> Vec<BufferInfo> {
+        let mut entries = vec![BufferInfo {
+            name: self.buffer.display_name(),
+            modified: self.buffer.modified(),
+            active: true,
+        }];
+        for document in &self.buffers {
+            entries.push(BufferInfo {
+                name: document.buffer.display_name(),
+                modified: document.buffer.modified(),
+                active: false,
+            });
+        }
+        entries
+    }
+
+    fn switch_buffer_index(&mut self, index: usize) {
+        if index == 0 || index > self.buffers.len() {
+            return;
+        }
+        let document = self.buffers.remove(index - 1);
+        let previous = self.stash_active();
+        self.buffers.push(previous);
+        self.show_document(document);
+    }
+
+    fn show_document(&mut self, document: OpenDocument) {
+        self.image = None;
+        self.image_reset = true;
+        self.apply_document(document);
+        if let Some(path) = self.buffer.path().map(PathBuf::from) {
+            self.workspace.expand_to(&path);
+        }
+        self.focus = Focus::Editor;
+        self.rebuild_outline();
+        self.request_gutter();
+        self.save_session();
+        self.schedule_completion();
+        self.dirty = true;
+    }
+
+    fn dirty_count(&self) -> usize {
+        usize::from(self.buffer.modified())
+            + self
+                .buffers
+                .iter()
+                .filter(|document| document.buffer.modified())
+                .count()
+    }
+
+    fn request_quit(&mut self) {
+        if self.dirty_count() == 0 {
+            self.running = false;
+            return;
+        }
+        let count = self.dirty_count();
+        self.overlay = Some(Overlay::Dirty(DirtyState {
+            action: DirtyAction::Quit,
+            subject: format!(
+                "{count} buffer{} unsaved.",
+                if count == 1 { "" } else { "s" }
+            ),
+            detail: "Save before quitting?".to_string(),
+            selected: 0,
+        }));
+        self.dirty = true;
+    }
+
+    fn save_all_for_quit(&mut self) {
+        if self.buffer.modified() {
+            if let Some(path) = self.buffer.path().map(PathBuf::from) {
+                self.save_buffer_to(&path);
+                if self.running {
+                    self.save_all_for_quit();
+                }
+                return;
+            }
+            self.pending_quit = true;
+            self.open_file_dialog(FileMode::SaveAs);
+            return;
+        }
+        if let Some(index) = self
+            .buffers
+            .iter()
+            .position(|document| document.buffer.modified())
+        {
+            self.switch_buffer_index(index + 1);
+            self.save_all_for_quit();
+            return;
+        }
+        self.running = false;
+    }
+
+    fn dirty_choice(&mut self, action: DirtyAction, choice: usize) {
+        match action {
+            DirtyAction::Close => match choice {
+                0 => {
+                    if let Some(path) = self.buffer.path().map(PathBuf::from) {
+                        self.save_buffer_to(&path);
+                        self.finish_close();
+                    } else {
+                        self.pending_close = true;
+                        self.open_file_dialog(FileMode::SaveAs);
+                    }
+                }
+                1 => self.finish_close(),
+                _ => {}
+            },
+            DirtyAction::Quit => match choice {
+                0 => self.save_all_for_quit(),
+                1 => self.running = false,
+                _ => {}
+            },
+        }
+    }
+
     fn open_file_dialog(&mut self, mode: FileMode) {
         if mode == FileMode::SaveAs && self.image.is_some() {
             self.set_message("Open a text file to save");
@@ -4084,6 +4416,7 @@ impl App {
         }
         self.set_message(format!("Saved {}", path.display()));
         self.dirty = true;
+        self.close_active_for_save();
     }
 
     fn save(&mut self) {
@@ -6181,5 +6514,70 @@ mod tests {
             Some(Overlay::FileDialog(state)) => assert_eq!(state.mode, FileMode::SaveAs),
             _ => panic!("save as dialog expected"),
         }
+    }
+    #[test]
+    fn new_and_cycle_buffers() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("first\n");
+        app.buffer.set_name(Some("first".to_string()));
+        app.handle_key(ctrl('n'));
+        assert_eq!(app.buffer.display_name(), "untitled");
+        assert_eq!(app.buffers.len(), 1);
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
+        assert_eq!(app.buffer.display_name(), "first");
+    }
+
+    #[test]
+    fn closing_a_clean_buffer_returns_to_the_previous_one() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("first\n");
+        app.buffer.set_name(Some("first".to_string()));
+        app.handle_key(ctrl('n'));
+        app.handle_key(ctrl('w'));
+        assert_eq!(app.buffer.display_name(), "first");
+    }
+
+    #[test]
+    fn closing_a_dirty_buffer_can_discard() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("changed\n");
+        app.buffer.set_modified(true);
+        app.handle_key(ctrl('w'));
+        assert!(matches!(app.overlay(), Some(Overlay::Dirty(_))));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert!(app.overlay().is_none());
+        assert!(!app.buffer.modified());
+        assert!(app.buffer.text().is_empty());
+    }
+
+    #[test]
+    fn closing_a_dirty_buffer_can_save() {
+        let dir = std::env::temp_dir().join(format!("mut-close-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.tex");
+        let mut app = app();
+        app.buffer = Buffer::from_text("changed\n");
+        app.buffer.set_path(Some(path.clone()));
+        app.buffer.set_modified(true);
+        app.handle_key(ctrl('w'));
+        app.handle_key(key(KeyCode::Char('s')));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "changed\n");
+        assert!(app.buffer.text().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quitting_with_changes_can_cancel_or_discard() {
+        let mut app = app();
+        app.buffer = Buffer::from_text("changed\n");
+        app.buffer.set_modified(true);
+        app.handle_key(ctrl('q'));
+        assert!(matches!(app.overlay(), Some(Overlay::Dirty(_))));
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.running);
+        app.handle_key(ctrl('q'));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert!(!app.running);
     }
 }

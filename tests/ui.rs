@@ -352,3 +352,31 @@ fn file_dialog_shows_the_directory_and_name() {
     assert!(text.contains("save as: untitled.tex"));
     assert!(text.contains("Enter save"));
 }
+
+#[test]
+fn buffer_picker_lists_open_buffers() {
+    let mut app = App::with_size(None, 90, 30);
+    app.handle_key(ctrl('n'));
+    app.handle_key(ctrl('p'));
+    for ch in "switch buffer".chars() {
+        app.handle_key(key(KeyCode::Char(ch)));
+    }
+    app.handle_key(key(KeyCode::Enter));
+    let buffer = render(&app, 90, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Buffers"));
+    assert!(text.contains("untitled"));
+    assert!(text.contains("Enter switch"));
+}
+
+#[test]
+fn dirty_close_card_offers_save_discard_and_cancel() {
+    let mut app = App::with_size(None, 90, 30);
+    app.handle_key(key(KeyCode::Char('x')));
+    app.handle_key(ctrl('w'));
+    let buffer = render(&app, 90, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Unsaved changes"));
+    assert!(text.contains("Discard"));
+    assert!(text.contains("Cancel"));
+}

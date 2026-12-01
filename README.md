@@ -39,6 +39,9 @@ card once per session and keeps working either way.
 
 | Key | Action |
 |---|---|
+| `Ctrl+N` | New buffer |
+| `Ctrl+W` | Close the active buffer |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous open buffer |
 | `Ctrl+S` | Save, or Save As for an untitled buffer |
 | `Ctrl+Shift+S` | Save as |
 | `Ctrl+O` | Open a file |
@@ -119,6 +122,11 @@ in the working tree. Enter shows a diff, `s` stages, `S` stages everything,
 `b` shows blame. Every Git
 call runs on a worker thread. A project that is not its own repository keeps
 the Git tab empty and `mut check` explains why.
+
+Ctrl+N opens an untitled buffer, Ctrl+Tab cycles the open buffers and Ctrl+W
+closes the active one. Closing or quitting with unsaved text opens a card with
+Save, Discard and Cancel. The command palette's Switch buffer lists every open
+buffer, including untitled ones.
 
 Ctrl+S on an untitled buffer opens a file dialog with a name already filled
 in. Ctrl+Shift+S opens it for a saved buffer, and Ctrl+O opens it to load a

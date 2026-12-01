@@ -21,6 +21,7 @@ pub struct Buffer {
     id: u64,
     rope: Rope,
     path: Option<PathBuf>,
+    name: Option<String>,
     modified: bool,
     version: u64,
 }
@@ -41,6 +42,7 @@ impl Buffer {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             rope: Rope::from_str(text),
             path: None,
+            name: None,
             modified: false,
             version: 0,
         }
@@ -54,6 +56,7 @@ impl Buffer {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             rope,
             path: Some(path.to_path_buf()),
+            name: None,
             modified: false,
             version: 0,
         })
@@ -99,8 +102,14 @@ impl Buffer {
             .as_ref()
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
-            .unwrap_or("untitled")
-            .to_string()
+            .map_or_else(
+                || self.name.clone().unwrap_or_else(|| "untitled".to_string()),
+                ToString::to_string,
+            )
+    }
+
+    pub fn set_name(&mut self, name: Option<String>) {
+        self.name = name;
     }
 
     pub fn modified(&self) -> bool {
