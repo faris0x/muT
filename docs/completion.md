@@ -34,8 +34,7 @@ A project scan then adds:
   `\DeclareRobustCommand`, `\NewDocumentCommand`, `\DeclareMathOperator`,
   `\newenvironment` and `\NewDocumentEnvironment` definitions.
 - Every `.sty` and `.cls` the document loads, plus their `\RequirePackage`
-  chain, read through kpathsea when TeX Live is installed and through Shelf's
-  packs otherwise.
+  chain, read from Shelf's packs and cached for the session.
 - Labels, `\bibitem` keys, BibTeX keys, project `.tex` files and images.
 
 Package files are scanned as text, not interpreted. Names containing `@` are

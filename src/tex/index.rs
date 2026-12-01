@@ -39,13 +39,13 @@ pub trait Resolve: Sync {
     fn read(&self, name: &str) -> Option<String>;
 }
 
-/// The machine's TeX Live through kpathsea, then Shelf's packs.
+/// Project files first, then Shelf's packs.
 #[derive(Debug, Default)]
-pub struct SystemResolver {
+pub struct ShelfResolver {
     roots: Vec<PathBuf>,
 }
 
-impl SystemResolver {
+impl ShelfResolver {
     pub fn new(root: Option<&Path>) -> Self {
         let mut roots = Vec::new();
         if let Some(root) = root {
@@ -69,7 +69,7 @@ impl SystemResolver {
     }
 }
 
-impl Resolve for SystemResolver {
+impl Resolve for ShelfResolver {
     fn read(&self, name: &str) -> Option<String> {
         {
             let cache = FILE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -83,19 +83,6 @@ impl Resolve for SystemResolver {
             cache_file(name, Some(text.clone()));
             return Some(text);
         }
-        if which("kpsewhich") {
-            if let Ok(output) = std::process::Command::new("kpsewhich").arg(name).output() {
-                if output.status.success() {
-                    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    if !path.is_empty() {
-                        if let Ok(text) = std::fs::read_to_string(&path) {
-                            cache_file(name, Some(text.clone()));
-                            return Some(text);
-                        }
-                    }
-                }
-            }
-        }
         let text = crate::tex::shelf_source::read_file(name);
         cache_file(name, text.clone());
         text
@@ -107,11 +94,6 @@ fn cache_file(name: &str, text: Option<String>) {
     cache
         .get_or_insert_with(HashMap::new)
         .insert(name.to_string(), text);
-}
-
-fn which(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 #[derive(Debug, Default)]
@@ -284,7 +266,7 @@ impl CompletionIndex {
                 names.push(relative);
             }
         }
-        let resolver = SystemResolver::new(root);
+        let resolver = ShelfResolver::new(root);
         Self::from_sources(&sources, &names, &resolver)
     }
 

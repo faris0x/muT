@@ -1,39 +1,23 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The embedded engine, with TeX Live as its file source for now.
-//!
-//! This is the native host PhiTeX asks for: kpathsea for files and fonts, a
-//! file store for formats and records, and a directory sink for outputs. One
-//! session is kept per document, so an edit rebuilds incrementally. The Shelf
-//! source swaps in behind the same `Host` trait later.
+//! The embedded engine: Shelf for TeX's files, a file store for formats and
+//! records, and a directory sink for outputs. One session is kept per
+//! document, so an edit rebuilds incrementally. No TeX installation and no
+//! kpathsea are involved.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Instant;
 
-use phitex_kpse::{Format, Kpse};
 use phitex_live::host::{Host, Key, Sink, Store};
 use phitex_live::session::{Job, Report, Session, Status};
-use phitex_tex::{Finder, ToolFinder, ToolSearch};
 
-use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexEngine, TexSource};
-
-const FORMATS: [Format; 8] = [
-    Format::Tfm,
-    Format::Vf,
-    Format::FontMap,
-    Format::Type1,
-    Format::Enc,
-    Format::OpenType,
-    Format::TrueType,
-    Format::Tex,
-];
+use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexEngine};
 
 pub struct PhitexBackend {
     cache: PathBuf,
-    source: TexSource,
     active: Option<Active>,
 }
 
@@ -54,21 +38,12 @@ impl Default for PhitexBackend {
 
 impl PhitexBackend {
     pub fn new() -> Self {
-        Self::with_source(TexSource::default())
-    }
-
-    pub fn with_source(source: TexSource) -> Self {
-        Self::with_cache_and_source(crate::config::paths::cache_dir().join("phitex"), source)
+        Self::with_cache(crate::config::paths::cache_dir().join("phitex"))
     }
 
     pub fn with_cache(cache: PathBuf) -> Self {
-        Self::with_cache_and_source(cache, TexSource::default())
-    }
-
-    pub fn with_cache_and_source(cache: PathBuf, source: TexSource) -> Self {
         Self {
             cache,
-            source,
             active: None,
         }
     }
@@ -88,7 +63,6 @@ impl PhitexBackend {
                 path,
                 text,
                 &self.cache,
-                self.source,
                 request.shell_escape,
                 request.engine,
             ) {
@@ -131,16 +105,9 @@ fn make_active(
     path: &Path,
     text: &str,
     cache: &Path,
-    source: TexSource,
     shell_escape: bool,
     engine_kind: TexEngine,
 ) -> Result<Active, String> {
-    if engine_kind == TexEngine::XeLatex && source == TexSource::TexLive {
-        return Err(
-            "XeLaTeX currently uses the Shelf file source; set files = \"shelf\" in the config"
-                .to_string(),
-        );
-    }
     let engine = phitex_live::tex::engine(engine_kind.name())?;
     let stem = path
         .file_stem()
@@ -177,10 +144,8 @@ fn make_active(
     };
 
     let document_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let host: Arc<dyn Host> = match source {
-        TexSource::Shelf => Arc::new(super::shelf_source::ShelfMachine::new(document_dir, cache)?),
-        TexSource::TexLive => Arc::new(Machine::new(document_dir)?),
-    };
+    let host: Arc<dyn Host> =
+        Arc::new(super::shelf_source::ShelfMachine::new(document_dir, cache)?);
     let store = Arc::new(FileStore::new(cache.join("store"))) as Arc<dyn Store>;
     let sink = Arc::new(BuildSink::new(out_dir.clone())) as Arc<dyn Sink>;
     let status = Arc::new(Status::default());
@@ -289,7 +254,6 @@ fn now_seconds() -> i64 {
 struct ProcessShell {
     root: PathBuf,
     next: std::sync::atomic::AtomicU64,
-    env: Vec<(String, String)>,
 }
 
 impl ProcessShell {
@@ -297,41 +261,8 @@ impl ProcessShell {
         Self {
             root: crate::config::paths::cache_dir().join("shell"),
             next: std::sync::atomic::AtomicU64::new(0),
-            env: texlive_environment(),
         }
     }
-}
-
-/// Scripts run by `\write18` expect the variables a TeX Live binary gives
-/// them. latexminted refuses to start without `SELFAUTOLOC` and friends.
-fn texlive_environment() -> Vec<(String, String)> {
-    const KEYS: [&str; 7] = [
-        "SELFAUTOLOC",
-        "SELFAUTODIR",
-        "SELFAUTOPARENT",
-        "TEXMFDIST",
-        "TEXMFVAR",
-        "TEXMFCONFIG",
-        "TEXMFHOME",
-    ];
-    let mut vars = Vec::new();
-    for key in KEYS {
-        if let Some(value) = std::env::var_os(key) {
-            vars.push((key.to_string(), value.to_string_lossy().into_owned()));
-            continue;
-        }
-        let Ok(output) = Command::new("kpsewhich")
-            .arg(format!("--var-value={key}"))
-            .output()
-        else {
-            continue;
-        };
-        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if output.status.success() && !value.is_empty() {
-            vars.push((key.to_string(), value));
-        }
-    }
-    vars
 }
 
 impl phitex_tex::ShellHook for ProcessShell {
@@ -363,11 +294,6 @@ impl phitex_tex::ShellHook for ProcessShell {
             .arg("-c")
             .arg(command)
             .current_dir(&directory)
-            .envs(
-                self.env
-                    .iter()
-                    .map(|(key, value)| (key.as_str(), value.as_str())),
-            )
             .output();
 
         let mut ran = phitex_tex::ShellRan::default();
@@ -446,197 +372,6 @@ fn collect_files(root: &Path, directory: &Path, out: &mut Vec<(String, Vec<u8>)>
 pub(crate) fn process_shell_hook(job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
     job.shell_escape
         .then(|| Arc::new(ProcessShell::new()) as Arc<dyn phitex_tex::ShellHook>)
-}
-
-struct Machine {
-    tree: Arc<Tree>,
-    format_tree: Arc<Tree>,
-}
-
-impl Machine {
-    fn new(document_dir: &Path) -> Result<Self, String> {
-        let engine = phitex_live::tex::engine("pdflatex")?;
-        let tree = Arc::new(Tree::open(&engine, document_dir));
-        let format_tree = Arc::new(Tree::open_format(&engine));
-        if format_tree.input(engine.ini).is_none() {
-            return Err(format!("can't find {} (kpathsea)", engine.ini));
-        }
-        Ok(Self { tree, format_tree })
-    }
-}
-
-impl Host for Machine {
-    fn locate(&self, name: &str) -> Option<PathBuf> {
-        self.tree.input(name)
-    }
-
-    fn locate_font(&self, name: &str) -> Option<PathBuf> {
-        self.tree.font(name)
-    }
-
-    fn read(&self, path: &Path) -> Option<Vec<u8>> {
-        std::fs::read(path).ok()
-    }
-
-    fn has_format_file(&self, name: &str) -> bool {
-        self.format_tree.input(name).is_some()
-    }
-
-    fn format_finder(&self) -> Option<Finder> {
-        let tree = self.format_tree.clone();
-        Some(Arc::new(move |name: &str| {
-            let path = tree.find(name)?;
-            let bytes = std::fs::read(&path).ok()?;
-            Some((path.to_string_lossy().into_owned(), bytes))
-        }))
-    }
-
-    fn content_key(&self) -> Option<phitex_tex::ContentKey> {
-        let tree = self.format_tree.clone();
-        Some(Arc::new(move |name: &str| {
-            let path = tree.find(name)?.to_string_lossy().into_owned();
-            let key = phitex_tex::file_stat_key(&path);
-            (!key.is_empty()).then_some((path, key))
-        }))
-    }
-
-    fn tool_finder(&self) -> Option<ToolFinder> {
-        let tree = self.tree.clone();
-        Some(Arc::new(move |search: ToolSearch, name: &str| {
-            let path = tree.tool_input(search, name)?;
-            let bytes = std::fs::read(&path).ok()?;
-            Some((path.to_string_lossy().into_owned(), bytes))
-        }))
-    }
-
-    fn shell_hook(&self, job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
-        process_shell_hook(job)
-    }
-}
-
-/// kpathsea as one program of TeX Live.
-struct Tree {
-    kpse: Mutex<Kpse>,
-    glyph: Mutex<Option<(u32, Option<String>)>>,
-}
-
-impl Tree {
-    fn open(engine: &phitex_live::tex::Engine, document_dir: &Path) -> Self {
-        Self::with(engine, false, Some(document_dir))
-    }
-
-    fn open_format(engine: &phitex_live::tex::Engine) -> Self {
-        Self::with(engine, true, None)
-    }
-
-    fn with(engine: &phitex_live::tex::Engine, format: bool, document_dir: Option<&Path>) -> Self {
-        let mut kpse = kpse(engine.name, engine.kpse_engine);
-        if format {
-            for format in FORMATS {
-                kpse.drop_cwd(format);
-            }
-        }
-        if let Some(dir) = document_dir {
-            let prefix = format!("{}//", dir.display());
-            for var in ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS"] {
-                let old = kpse
-                    .var_value(var)
-                    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                    .unwrap_or_default();
-                kpse.set_var(var, &format!("{prefix}:{old}"));
-            }
-        }
-        Self {
-            kpse: Mutex::new(kpse),
-            glyph: Mutex::new(None),
-        }
-    }
-
-    fn find(&self, key: &str) -> Option<PathBuf> {
-        match phitex_tex::font_name(key) {
-            Some(name) => self.font(name),
-            None => self.input(key),
-        }
-    }
-
-    fn input(&self, name: &str) -> Option<PathBuf> {
-        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
-        kpse.find_file(name.as_bytes(), Format::Tex, false)
-            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
-    }
-
-    fn font(&self, name: &str) -> Option<PathBuf> {
-        if let Some((font, dpi)) = phitex_kpse::pk_name(name) {
-            return self.pk(font, dpi, phitex_kpse::pk_settings(name));
-        }
-        let ext = Path::new(name)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("");
-        let format = match ext.to_ascii_lowercase().as_str() {
-            "tfm" => Format::Tfm,
-            "vf" => Format::Vf,
-            "map" => Format::FontMap,
-            "pfb" | "pfa" => Format::Type1,
-            "enc" => Format::Enc,
-            "otf" => Format::OpenType,
-            "ttf" | "ttc" => Format::TrueType,
-            _ => Format::Tex,
-        };
-        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
-        kpse.find_file(name.as_bytes(), format, false)
-            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
-    }
-
-    fn pk(&self, font: &str, dpi: u32, glyph: Option<(u32, Option<&str>)>) -> Option<PathBuf> {
-        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((bdpi, mode)) = glyph {
-            let mut current = self.glyph.lock().unwrap_or_else(PoisonError::into_inner);
-            let want = (bdpi, mode.map(str::to_string));
-            if current.as_ref() != Some(&want) {
-                kpse.init_prog(bdpi, mode.map(str::as_bytes));
-                *current = Some(want);
-            }
-        }
-        kpse.find_pk(font.as_bytes(), dpi)
-            .map(|(path, _)| phitex_kpse::path_of(&path).to_path_buf())
-    }
-
-    fn tool_input(&self, search: ToolSearch, name: &str) -> Option<PathBuf> {
-        let format = match search {
-            ToolSearch::BibStyle => Format::Bst,
-            ToolSearch::BibData => Format::Bib,
-            ToolSearch::IndexStyle => Format::Ist,
-            _ => return None,
-        };
-        let mut kpse = self.kpse.lock().unwrap_or_else(PoisonError::into_inner);
-        kpse.find_file(name.as_bytes(), format, false)
-            .map(|bytes| phitex_kpse::path_of(&bytes).to_path_buf())
-    }
-}
-
-fn kpse(progname: &str, engine: &str) -> Kpse {
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.canonicalize().ok());
-    let own = exe
-        .as_ref()
-        .and_then(|path| path.parent().map(Path::to_path_buf));
-    if let Some(dir) = &own {
-        let mut candidate = Kpse::new(dir, progname, engine);
-        if candidate.var_value("TEXMF").is_some() {
-            return candidate;
-        }
-    }
-    let tex_dir = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(format!("tex{}", std::env::consts::EXE_SUFFIX)))
-            .filter_map(|path| path.canonicalize().ok())
-            .find(|path| path.is_file() && Some(path) != exe.as_ref())
-            .and_then(|path| path.parent().map(Path::to_path_buf))
-    });
-    let dir = tex_dir.or(own).unwrap_or_else(|| PathBuf::from("/usr/bin"));
-    Kpse::new(&dir, progname, engine)
 }
 
 struct FileStore {

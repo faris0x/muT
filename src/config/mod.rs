@@ -25,9 +25,6 @@ ghost_text = true
 auto = true
 delay_ms = 250
 
-[tex]
-files = "shelf"             # shelf: no TeX install | texlive: kpathsea
-
 [keys]
 # Rebind anything by command id, for example:
 # "ctrl+q" = "file.save"
@@ -39,7 +36,6 @@ pub struct Config {
     pub theme: ThemeConfig,
     pub editor: EditorConfig,
     pub build: BuildConfig,
-    pub tex: TexConfig,
     pub keys: BTreeMap<String, String>,
 }
 
@@ -58,21 +54,6 @@ pub struct EditorConfig {
     pub suggestions: bool,
     /// Show the dim suffix after the cursor.
     pub ghost_text: bool,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(default)]
-pub struct TexConfig {
-    /// `shelf` for the packaged files, `texlive` for the machine's install.
-    pub files: String,
-}
-
-impl Default for TexConfig {
-    fn default() -> Self {
-        Self {
-            files: "shelf".to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -138,10 +119,6 @@ impl Config {
         self.editor.tab_width = self.editor.tab_width.clamp(1, 16);
         self.editor.scrolloff = self.editor.scrolloff.min(20);
         self.build.delay_ms = self.build.delay_ms.clamp(50, 5000);
-        if !matches!(self.tex.files.as_str(), "shelf" | "texlive") {
-            tracing::warn!(files = %self.tex.files, "unknown file source, using shelf");
-            self.tex.files = "shelf".to_string();
-        }
         if !crate::ui::theme::exists(&self.theme.name) {
             tracing::warn!(theme = %self.theme.name, "unknown theme, using frost");
             self.theme.name = "frost".to_string();
@@ -197,6 +174,18 @@ mod tests {
         assert_eq!(config.editor.tab_width, 16);
         assert_eq!(config.editor.scrolloff, 20);
         assert_eq!(config.theme.name, "frost");
+    }
+
+    #[test]
+    fn a_legacy_file_source_section_is_ignored() {
+        let config = toml::from_str::<Config>(
+            r#"
+            [tex]
+            files = "texlive"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.editor.tab_width, 4);
     }
 
     #[test]

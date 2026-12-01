@@ -3,9 +3,8 @@
 
 //! Typesetting: build reports, diagnostics and the log.
 //!
-//! PhiTeX runs in process. TeX's files come from Shelf by default, so no TeX
-//! installation is needed; the machine's TeX Live is available as a fallback
-//! through kpathsea.
+//! PhiTeX runs in process. TeX's files come from Shelf's packs, so no TeX
+//! installation and no kpathsea are involved.
 
 pub mod embedded;
 pub mod index;
@@ -72,16 +71,6 @@ impl BuildReport {
             .filter(|problem| problem.severity == Severity::Warning)
             .count()
     }
-}
-
-/// Where the engine finds TeX's files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TexSource {
-    /// TeX Live's files in packs, fetched once and kept. No TeX install.
-    #[default]
-    Shelf,
-    /// The machine's TeX Live, through kpathsea.
-    TexLive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

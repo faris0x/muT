@@ -34,7 +34,7 @@ use crate::pdf;
 use crate::term;
 use crate::term::kitty;
 use crate::tex::index::CompletionIndex;
-use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
+use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend};
 use crate::ui;
 use crate::ui::card;
 use crate::ui::syntax::SyntaxCache;
@@ -531,11 +531,7 @@ impl App {
         let theme = theme::by_name(&config.theme.name);
         let syntax = SyntaxCache::new(&config.theme.name);
 
-        let source = match config.tex.files.as_str() {
-            "texlive" => TexSource::TexLive,
-            _ => TexSource::Shelf,
-        };
-        let (request_tx, report_rx) = spawn_build_worker(source);
+        let (request_tx, report_rx) = spawn_build_worker();
         let (raster_tx, prefetch_tx, raster_rx) = spawn_raster_worker();
         let (git_tx, git_rx) = spawn_git_worker();
         let mut app = Self {
@@ -4223,13 +4219,13 @@ impl App {
     }
 }
 
-fn spawn_build_worker(source: TexSource) -> (Sender<BuildRequest>, Receiver<BuildReport>) {
+fn spawn_build_worker() -> (Sender<BuildRequest>, Receiver<BuildReport>) {
     let (request_tx, request_rx) = mpsc::channel::<BuildRequest>();
     let (report_tx, report_rx) = mpsc::channel::<BuildReport>();
     std::thread::Builder::new()
         .name("mut-build".to_string())
         .spawn(move || {
-            let mut backend: Box<dyn TexBackend> = backend(source);
+            let mut backend: Box<dyn TexBackend> = backend();
             while let Ok(request) = request_rx.recv() {
                 let report = backend.build(&request);
                 if report_tx.send(report).is_err() {
@@ -4463,8 +4459,8 @@ fn spawn_git_worker() -> (Sender<GitRequest>, Receiver<GitReply>) {
     (request_tx, reply_rx)
 }
 
-fn backend(source: TexSource) -> Box<dyn TexBackend> {
-    Box::new(crate::tex::embedded::PhitexBackend::with_source(source))
+fn backend() -> Box<dyn TexBackend> {
+    Box::new(crate::tex::embedded::PhitexBackend::new())
 }
 
 fn fnv(bytes: &[u8]) -> u64 {

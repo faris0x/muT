@@ -1,6 +1,6 @@
 [package]
 name = "mut"
-version = "2.0.0-alpha.27"
+version = "2.0.0-alpha.28"
 edition = "2021"
 rust-version = "1.90"
 description = "A terminal LaTeX studio (μT)"
@@ -40,7 +40,6 @@ unicode-width = "0.2"
 # LaTeX engine, wired up in phase 3. Pinned to a reviewed revision because the
 # upstream crates are not published and the API is still alpha.
 phitex-live = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
-phitex-kpse = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
 phitex-tex = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
 phitex-shelf = { git = "https://github.com/accl-kaust/PhiTeX", rev = "64cdfa7de476cfdb3696f6fc7763f87f4a0fbdab" }
 serde_json = "1"

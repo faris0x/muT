@@ -40,9 +40,8 @@ engine = "pdflatex"
   `\write18` run commands from the document, which `minted` needs. Those
   commands run as child processes and their tools must be on `PATH`.
 - `[build].engine` is `pdflatex` by default or `xelatex`. XeLaTeX is needed
-  for `fontspec`, system fonts and Arabic typesetting. With the Shelf file
-  source it uses the release font index. The `texlive` file source does not
-  yet provide XeLaTeX fonts; use Shelf for XeLaTeX projects.
+  for `fontspec`, packaged fonts and Arabic typesetting. It uses Shelf's
+  release font index, so no system font setup is involved.
 
 ## Layout
 

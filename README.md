@@ -169,8 +169,8 @@ engine = "pdflatex"         # pdflatex or xelatex
 ```
 
 `engine = "xelatex"` switches the embedded engine for projects that need
-`fontspec` or Arabic. XeLaTeX uses Shelf's font index, so keep the file source
-at `shelf` for those projects. `shell_escape = true` lets `\write18` run commands from the document, through
+`fontspec` or Arabic. XeLaTeX uses Shelf's font index, so those projects need no
+system fonts or TeX installation. `shell_escape = true` lets `\write18` run commands from the document, through
 child processes. Minted needs it, and the tools it calls must be on `PATH`.
 It is opt in per project.
 
@@ -205,9 +205,6 @@ ghost_text = true
 [build]
 auto = true                 # rebuild after a pause
 delay_ms = 250
-
-[tex]
-files = "shelf"             # shelf: no TeX install | texlive: kpathsea
 
 [keys]
 # Any command id can gain a key. Defaults stay bound.

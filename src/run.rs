@@ -5,9 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
 use crate::project::{self, scaffold};
-use crate::tex::{BuildRequest, Severity, TexBackend, TexSource};
+use crate::tex::{BuildRequest, Severity, TexBackend};
 
 /// Run `mut check`. Returns the process exit code: 0 clean, 1 errors, 2 usage.
 pub fn check(path: Option<PathBuf>) -> i32 {
@@ -85,12 +84,7 @@ pub fn build(entrypoint: Option<String>) -> Result<(), String> {
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
 
-    let config = Config::load();
-    let source = match config.tex.files.as_str() {
-        "texlive" => TexSource::TexLive,
-        _ => TexSource::Shelf,
-    };
-    let mut backend = crate::tex::embedded::PhitexBackend::with_source(source);
+    let mut backend = crate::tex::embedded::PhitexBackend::new();
     let report = backend.build(&BuildRequest {
         path: path.clone(),
         text,
