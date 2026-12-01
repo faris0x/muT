@@ -199,6 +199,8 @@ name = "frost"              # frost, ember, paper or monochrome
 [editor]
 tab_width = 4
 scrolloff = 4
+suggestions = true
+ghost_text = true
 
 [build]
 auto = true                 # rebuild after a pause

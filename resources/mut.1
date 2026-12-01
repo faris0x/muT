@@ -34,6 +34,12 @@ bidi algorithm. The line stays anchored at the left, the caret and selection
 follow logical characters, and the arrow keys move logically. XeLaTeX projects
 build Arabic with fontspec and a font from Shelf.
 .PP
+Completion is LaTeX-aware: commands after a backslash, environments inside
+\fB\\begin{\fR, and labels, citations, files and packages inside the argument
+that expects them. Suggestions rank by common usage, project frequency and
+math context. Tab accepts a suggestion or walks a template's arguments; Enter
+inserts a newline. Delimiters pair as they are typed.
+.PP
 The Files tab opens images as well as text. PNG, JPEG, GIF, WebP, BMP and TIFF
 are shown in the editor pane through the Kitty graphics protocol, and GIFs
 animate. While an image is shown, the inspector keeps focus; open a text file
@@ -41,7 +47,8 @@ to edit again.
 .PP
 Esc in the editor opens Settings. The About tab shows the version, credit and
 licence; Editor, Build and Appearance change live values; Keys rebinds a
-command by pressing Enter and then a chord. Settings are written to the user
+command by pressing Enter and then a chord. The Editor tab also turns the
+completion popup and the inline ghost text on or off. Settings are written to the user
 config only, never to a project file.
 
 .SH OPTIONS
@@ -133,6 +140,8 @@ a chord without editing the file by hand.
 [editor]
 tab_width = 4
 scrolloff = 4
+suggestions = true
+ghost_text = true
 .IP
 [build]
 auto = true
