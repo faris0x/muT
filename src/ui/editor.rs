@@ -136,7 +136,7 @@ fn row_spans(
 ) -> Vec<Piece> {
     let theme = &app.theme;
     let syntax: &[SynSpan] = app.syntax.line(line);
-    let visual = app.wrap.visual_row(line, index);
+    let visual = app.wrap.visual_row(&app.buffer, line, index);
 
     let mut pieces: Vec<Piece> = Vec::new();
     for glyph in &visual.glyphs {

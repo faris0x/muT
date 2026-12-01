@@ -21,3 +21,16 @@ The scanner wins on the full document by two orders of magnitude. syntect
 becomes viable when only the visible window is highlighted, at about 1.3 ms
 per keystroke, which is inside the frame budget but more than the entire
 document costs with the scanner.
+
+## Bidi and wrap
+
+Release profile, 2000 mixed Arabic and Latin lines at 80 columns:
+
+| Path | Time |
+|---|---|
+| logical wrap build for the whole document | 2.4 ms |
+| bidi for the first 50 visible rows | 0.6 ms |
+| eager wrap plus bidi for every row (before lazy bidi) | 23.5 ms |
+
+Bidi rows are computed on first use and cached until the next wrap rebuild, so
+an edit pays the 2.4 ms wrap and only the visible rows.

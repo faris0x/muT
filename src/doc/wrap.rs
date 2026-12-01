@@ -6,6 +6,10 @@
 //! The map is the single authority for turning a logical cursor position into
 //! a screen row and column, and back again for clicks and vertical movement.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use crate::doc::bidi;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
@@ -24,7 +28,8 @@ pub struct WrapMap {
     buffer_id: u64,
     version: u64,
     rows: Vec<Vec<Row>>,
-    bidi: Vec<Vec<bidi::VisualRow>>,
+    tab_width: usize,
+    bidi: RefCell<HashMap<(usize, usize), Rc<bidi::VisualRow>>>,
     row_starts: Vec<usize>,
     total: usize,
 }
@@ -34,22 +39,14 @@ impl WrapMap {
         let width = width.max(1);
         let tab_width = tab_width.max(1);
         let mut rows = Vec::with_capacity(buffer.line_count());
-        let mut visual = Vec::with_capacity(buffer.line_count());
         let mut row_starts = Vec::with_capacity(buffer.line_count() + 1);
         let mut total = 0;
 
         for line in 0..buffer.line_count() {
             row_starts.push(total);
-            let line_text = buffer.line_str(line);
-            let base = bidi::base_direction(&line_text);
-            let line_rows = wrap_line(&line_text, width, tab_width);
-            let line_visual = line_rows
-                .iter()
-                .map(|row| bidi::visual_row(&line_text, row.start, row.end, base, tab_width))
-                .collect::<Vec<_>>();
+            let line_rows = wrap_line(&buffer.line_str(line), width, tab_width);
             total += line_rows.len();
             rows.push(line_rows);
-            visual.push(line_visual);
         }
         row_starts.push(total);
 
@@ -58,7 +55,8 @@ impl WrapMap {
             buffer_id: buffer.id(),
             version: buffer.version(),
             rows,
-            bidi: visual,
+            tab_width,
+            bidi: RefCell::new(HashMap::new()),
             row_starts,
             total,
         }
@@ -112,7 +110,8 @@ impl WrapMap {
             .iter()
             .position(|row| col < row.end)
             .unwrap_or(rows.len().saturating_sub(1));
-        let cell = bidi::caret_cell(&self.bidi[line][index], col);
+        let visual = self.visual_row(buffer, line, index);
+        let cell = bidi::caret_cell(&visual, col);
         (self.row_starts[line] + index, cell)
     }
 
@@ -120,23 +119,42 @@ impl WrapMap {
     pub fn pos_at(&self, buffer: &Buffer, row: usize, visual_col: usize) -> (usize, usize) {
         let (line, index) = self.line_of_row(row);
         let text = buffer.line_str(line);
-        let col = bidi::logical_at(&self.bidi[line][index], visual_col);
+        let visual = self.visual_row(buffer, line, index);
+        let col = bidi::logical_at(&visual, visual_col);
         (line, col.min(text.chars().count()))
     }
 
-    /// Bidi-ordered glyphs for one visual row.
-    pub fn visual_row(&self, line: usize, index: usize) -> &bidi::VisualRow {
-        &self.bidi[line][index.min(self.bidi[line].len().saturating_sub(1))]
+    /// Bidi-ordered glyphs for one visual row, computed on first use and
+    /// cached until the next wrap rebuild.
+    pub fn visual_row(&self, buffer: &Buffer, line: usize, index: usize) -> Rc<bidi::VisualRow> {
+        let line = line.min(self.rows.len().saturating_sub(1));
+        let rows = &self.rows[line];
+        let index = index.min(rows.len().saturating_sub(1));
+        if let Some(cached) = self.bidi.borrow().get(&(line, index)) {
+            return cached.clone();
+        }
+        let span = rows[index];
+        let text = buffer.line_str(line);
+        let base = bidi::base_direction(&text);
+        let visual = Rc::new(bidi::visual_row(
+            &text,
+            span.start,
+            span.end,
+            base,
+            self.tab_width,
+        ));
+        self.bidi.borrow_mut().insert((line, index), visual.clone());
+        visual
     }
 
     /// The text of one visual row, with tabs expanded.
-    pub fn row_text(&self, _buffer: &Buffer, line: usize, index: usize) -> String {
-        self.visual_row(line, index).text()
+    pub fn row_text(&self, buffer: &Buffer, line: usize, index: usize) -> String {
+        self.visual_row(buffer, line, index).text()
     }
 
     /// Display width of one visual row.
-    pub fn row_width(&self, _buffer: &Buffer, line: usize, index: usize) -> usize {
-        self.visual_row(line, index).width
+    pub fn row_width(&self, buffer: &Buffer, line: usize, index: usize) -> usize {
+        self.visual_row(buffer, line, index).width
     }
 }
 
@@ -269,5 +287,37 @@ mod tests {
         let wrap = WrapMap::build(&buffer, 20, 4);
         let (_, col) = wrap.cursor_at(&buffer, Cursor { line: 0, col: 2 });
         assert_eq!(col, 4);
+    }
+}
+
+#[cfg(test)]
+mod benchmark {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "benchmark: run with --release"]
+    fn arabic_wrap_build_benchmark() {
+        let line = "سطر عربي مع English words 123 و رموز \\command{قيمة} \n";
+        let mut text = String::new();
+        for _ in 0..2000 {
+            text.push_str(line);
+        }
+        let buffer = Buffer::from_text(&text);
+        let start = Instant::now();
+        let wrap = WrapMap::build(&buffer, 80, 4);
+        let build = start.elapsed();
+        let start = Instant::now();
+        for row in 0..50.min(wrap.total_rows()) {
+            let (line, index) = wrap.line_of_row(row);
+            let _ = wrap.visual_row(&buffer, line, index);
+        }
+        let visible = start.elapsed();
+        println!(
+            "lines={} rows={} build={build:?} visible50={visible:?}",
+            buffer.line_count(),
+            wrap.total_rows()
+        );
+        assert!(wrap.total_rows() > 0);
     }
 }

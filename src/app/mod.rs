@@ -4987,6 +4987,32 @@ mod tests {
     }
 
     #[test]
+    fn logical_arrows_walk_arabic_text() {
+        let mut app = App::with_size(None, 80, 24);
+        app.setup = None;
+        app.buffer = Buffer::from_text("مرحبا");
+        app.rebuild_wrap();
+        for expected in 1..=5 {
+            app.handle_key(key(KeyCode::Right));
+            assert_eq!(app.cursor.col, expected);
+        }
+        for expected in (0..5).rev() {
+            app.handle_key(key(KeyCode::Left));
+            assert_eq!(app.cursor.col, expected);
+        }
+    }
+
+    #[test]
+    fn selecting_arabic_keeps_the_logical_text() {
+        let mut app = App::with_size(None, 80, 24);
+        app.setup = None;
+        app.buffer = Buffer::from_text("مرحبا بالعالم");
+        app.rebuild_wrap();
+        app.handle_key(ctrl('a'));
+        assert_eq!(app.selected_text().as_deref(), Some("مرحبا بالعالم"));
+    }
+
+    #[test]
     fn a_click_in_the_editor_places_the_cursor() {
         let mut app = App::with_size(None, 80, 24);
         app.setup = None;

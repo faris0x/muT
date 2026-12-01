@@ -87,13 +87,16 @@ pub fn visual_row(
         .filter(|cluster| cluster.start >= start && cluster.end <= end)
     {
         let raw = text::slice_chars(line, cluster.start, cluster.end);
-        if raw == "\u{200D}" {
-            // A zero-width joiner: it forces joining, so it does not break
-            // the adjacency of the letters around it.
-            continue;
-        }
-        if raw == "\u{200C}" {
-            atoms.push(Atom::barrier(cluster.start, cluster.end));
+        let clean: String = raw
+            .chars()
+            .filter(|ch| !matches!(ch, '\u{200C}' | '\u{200D}'))
+            .collect();
+        let break_after = raw.contains('\u{200C}');
+        if clean.is_empty() {
+            if break_after {
+                atoms.push(Atom::barrier(cluster.start, cluster.end));
+            }
+            // A lone zero-width joiner is transparent.
             continue;
         }
         if cluster.tab {
@@ -109,24 +112,26 @@ pub fn visual_row(
                 byte_start: 0,
                 join_prev: false,
                 join_next: false,
+                break_after: false,
             });
             column += cells;
             continue;
         }
 
-        let base_char = raw.chars().next().unwrap_or(' ');
-        let marks: String = raw.chars().skip(1).collect();
+        let base_char = clean.chars().next().unwrap_or(' ');
+        let marks: String = clean.chars().skip(1).collect();
         let arabic = is_arabic(base_char);
         atoms.push(Atom {
             logical_start: cluster.start,
             logical_end: cluster.end,
-            text: raw.clone(),
+            text: clean,
             width: cluster.width,
             base: arabic.then_some(base_char),
             marks,
             byte_start: 0,
             join_prev: false,
             join_next: false,
+            break_after,
         });
         column += cluster.width;
     }
@@ -155,6 +160,7 @@ struct Atom {
     byte_start: usize,
     join_prev: bool,
     join_next: bool,
+    break_after: bool,
 }
 
 impl Atom {
@@ -169,6 +175,7 @@ impl Atom {
             byte_start: 0,
             join_prev: false,
             join_next: false,
+            break_after: true,
         }
     }
 }
@@ -178,8 +185,18 @@ fn shape(atoms: &mut Vec<Atom>) {
         let Some(base) = atoms[index].base else {
             continue;
         };
-        let previous = index.checked_sub(1).and_then(|i| atoms[i].base);
-        let next = atoms.get(index + 1).and_then(|atom| atom.base);
+        let previous = index.checked_sub(1).and_then(|i| {
+            if atoms[i].break_after {
+                None
+            } else {
+                atoms[i].base
+            }
+        });
+        let next = if atoms[index].break_after {
+            None
+        } else {
+            atoms.get(index + 1).and_then(|atom| atom.base)
+        };
         let current = joining(base);
         let join_previous =
             current != Joining::None && previous.is_some_and(|ch| joining(ch) == Joining::Dual);
@@ -536,6 +553,14 @@ mod tests {
         let visual = row("لا");
         assert_eq!(visual.glyphs.len(), 1);
         assert!(visual.text().contains('\u{FEFB}') || visual.text().contains('\u{FEFC}'));
+    }
+
+    #[test]
+    fn a_zwnj_breaks_the_lam_alef_ligature() {
+        let visual = row("ل\u{200C}ا");
+        assert_eq!(visual.glyphs.len(), 2);
+        assert!(!visual.text().contains('\u{FEFB}'));
+        assert!(!visual.text().contains('\u{FEFC}'));
     }
 
     #[test]
