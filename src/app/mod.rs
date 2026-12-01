@@ -27,6 +27,7 @@ use crate::doc::pair;
 use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
+use crate::fs::fileops::{self, FileDialogState, FileMode};
 use crate::fs::session::{self, SavedCursor, Session};
 use crate::fs::workspace::Workspace;
 use crate::git;
@@ -96,6 +97,19 @@ pub struct CommitState {
     pub files: Vec<git::FileStatus>,
 }
 
+#[derive(Debug, Clone)]
+pub enum ConfirmAction {
+    Overwrite(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfirmState {
+    pub action: ConfirmAction,
+    pub subject: String,
+    pub detail: String,
+    pub return_to: Option<FileDialogState>,
+}
+
 pub enum Overlay {
     Palette(PaletteState),
     Help(HelpState),
@@ -104,6 +118,8 @@ pub enum Overlay {
     License(LicenseState),
     Settings(SettingsState),
     ResetKeys,
+    FileDialog(FileDialogState),
+    Confirm(ConfirmState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1606,6 +1622,8 @@ impl App {
             commands::QUIT => self.running = false,
             commands::REDRAW => self.dirty = true,
             commands::SAVE => self.save(),
+            commands::SAVE_AS => self.open_file_dialog(FileMode::SaveAs),
+            commands::OPEN => self.open_file_dialog(FileMode::Open),
             commands::FILE_RELOAD => self.reload_active(),
             commands::UNDO => self.undo(),
             commands::REDO => self.redo(),
@@ -2946,6 +2964,9 @@ impl App {
         let mut refresh = false;
         let mut run = None;
         let mut commit = None;
+        let mut file_choice: Option<(FileMode, PathBuf, FileDialogState)> = None;
+        let mut confirm_action: Option<ConfirmAction> = None;
+        let mut restore_dialog: Option<FileDialogState> = None;
 
         match &mut overlay {
             Overlay::Palette(state) => match key.code {
@@ -3072,6 +3093,68 @@ impl App {
                     close = true;
                 }
             }
+            Overlay::FileDialog(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => state.move_selection(true),
+                KeyCode::Down => state.move_selection(false),
+                KeyCode::PageUp => state.page(true, 10),
+                KeyCode::PageDown => state.page(false, 10),
+                KeyCode::Left => state.parent(),
+                KeyCode::Tab => {
+                    state.complete();
+                }
+                KeyCode::Backspace => {
+                    state.replace_on_type = false;
+                    if state.input.pop().is_some() {
+                        state.refresh();
+                    }
+                }
+                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                    state.input.clear();
+                    state.refresh();
+                }
+                KeyCode::Char(ch)
+                    if key.modifiers == KeyModifiers::NONE
+                        || key.modifiers == KeyModifiers::SHIFT =>
+                {
+                    if state.replace_on_type {
+                        state.input.clear();
+                        state.replace_on_type = false;
+                    }
+                    state.input.push(ch);
+                }
+                KeyCode::Enter => {
+                    if state.input.trim().is_empty() {
+                        if !state.enter_selected() {
+                            if let Some(path) = state.target() {
+                                file_choice = Some((state.mode, path, state.clone()));
+                            }
+                        }
+                    } else if let Some(path) = state.target() {
+                        if path.is_dir() {
+                            state.directory = path;
+                            state.input.clear();
+                            state.refresh();
+                        } else if state.mode == FileMode::SaveAs && !state.input_is_simple() {
+                            self.set_message("Use a name without path separators");
+                        } else {
+                            file_choice = Some((state.mode, path, state.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Overlay::Confirm(state) => match key.code {
+                KeyCode::Esc => {
+                    restore_dialog.clone_from(&state.return_to);
+                    close = true;
+                }
+                KeyCode::Enter => {
+                    confirm_action = Some(state.action.clone());
+                    close = true;
+                }
+                _ => {}
+            },
             Overlay::ResetKeys => match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Enter => {
@@ -3086,6 +3169,35 @@ impl App {
             self.overlay = None;
         } else {
             self.overlay = Some(overlay);
+        }
+        if let Some(dialog) = restore_dialog {
+            self.overlay = Some(Overlay::FileDialog(dialog));
+        }
+        if let Some((mode, path, dialog)) = file_choice {
+            self.overlay = None;
+            match mode {
+                FileMode::Open => {
+                    self.open_document(&path, None);
+                    self.focus = Focus::Editor;
+                }
+                FileMode::SaveAs => {
+                    if path.exists() {
+                        self.overlay = Some(Overlay::Confirm(ConfirmState {
+                            subject: format!("{} already exists.", path.display()),
+                            detail: "This replaces the existing file.".to_string(),
+                            action: ConfirmAction::Overwrite(path),
+                            return_to: Some(dialog),
+                        }));
+                    } else {
+                        self.save_buffer_to(&path);
+                    }
+                }
+            }
+        }
+        if let Some(action) = confirm_action {
+            match action {
+                ConfirmAction::Overwrite(path) => self.save_buffer_to(&path),
+            }
         }
         if refresh {
             self.refresh_palette();
@@ -3921,9 +4033,62 @@ impl App {
             .collect()
     }
 
+    fn open_file_dialog(&mut self, mode: FileMode) {
+        if mode == FileMode::SaveAs && self.image.is_some() {
+            self.set_message("Open a text file to save");
+            return;
+        }
+        let current = self.buffer.path().map(PathBuf::from);
+        let directory = fileops::directory_for(current.as_deref(), self.workspace.root());
+        let input = match mode {
+            FileMode::Open => String::new(),
+            FileMode::SaveAs => fileops::default_name(current.as_deref()),
+        };
+        self.completion = None;
+        self.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            mode, directory, input,
+        )));
+        self.dirty = true;
+    }
+
+    /// Write the active buffer to `path` and adopt it as the buffer's file.
+    fn save_buffer_to(&mut self, path: &Path) {
+        if path.is_dir() {
+            self.set_message(format!("{} is a directory", path.display()));
+            return;
+        }
+        if let Some(parent) = path.parent() {
+            if !parent.is_dir() {
+                self.set_message(format!("{} does not exist", parent.display()));
+                return;
+            }
+        }
+        if let Err(error) = self.buffer.save(path) {
+            self.set_message(format!("Cannot save {}: {error}", path.display()));
+            return;
+        }
+        self.buffer.set_path(Some(path.to_path_buf()));
+        self.buffer.set_modified(false);
+        self.history.mark_saved();
+        self.active_stamp = stamp(path);
+        self.workspace.refresh();
+        self.workspace.expand_to(path);
+        self.rebuild_outline();
+        self.project_due = Some(Instant::now() + Duration::from_millis(250));
+        self.schedule_completion();
+        self.save_session();
+        self.request_git_status();
+        self.request_gutter();
+        if path.extension().is_some_and(|extension| extension == "tex") {
+            self.schedule_build();
+        }
+        self.set_message(format!("Saved {}", path.display()));
+        self.dirty = true;
+    }
+
     fn save(&mut self) {
         if self.buffer.path().is_none() {
-            self.set_message("Save As arrives with the palette in phase 2");
+            self.open_file_dialog(FileMode::SaveAs);
             return;
         }
         match self.buffer.save_in_place() {
@@ -5056,7 +5221,7 @@ mod tests {
         };
         assert!(total > 3);
 
-        for ch in "save".chars() {
+        for ch in "save as".chars() {
             app.handle_key(key(KeyCode::Char(ch)));
         }
         let entries = match app.overlay() {
@@ -5066,11 +5231,7 @@ mod tests {
         assert_eq!(entries, 1);
 
         app.handle_key(key(KeyCode::Enter));
-        assert!(app.overlay().is_none());
-        assert_eq!(
-            app.message(),
-            Some("Save As arrives with the palette in phase 2")
-        );
+        assert!(matches!(app.overlay(), Some(Overlay::FileDialog(_))));
     }
 
     #[test]
@@ -5936,5 +6097,89 @@ mod tests {
         assert_eq!(field(&app), 0);
         app.handle_key(key(KeyCode::Right));
         assert_eq!(field(&app), 1);
+    }
+    #[test]
+    fn save_as_writes_an_untitled_buffer() {
+        let dir = std::env::temp_dir().join(format!("mut-save-as-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = app();
+        app.buffer = Buffer::from_text("hello\n");
+        app.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            FileMode::SaveAs,
+            dir.clone(),
+            "notes.tex".to_string(),
+        )));
+        app.handle_key(key(KeyCode::Enter));
+        let path = dir.join("notes.tex");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello\n");
+        assert_eq!(app.buffer.path(), Some(path.as_path()));
+        assert!(app.overlay().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_as_asks_before_overwriting() {
+        let dir = std::env::temp_dir().join(format!("mut-overwrite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.tex");
+        std::fs::write(&path, "old").unwrap();
+        let mut app = app();
+        app.buffer = Buffer::from_text("new");
+        app.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            FileMode::SaveAs,
+            dir.clone(),
+            "notes.tex".to_string(),
+        )));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(app.overlay(), Some(Overlay::Confirm(_))));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_without_a_path_opens_save_as() {
+        let mut app = app();
+        app.handle_key(ctrl('s'));
+        match app.overlay() {
+            Some(Overlay::FileDialog(state)) => {
+                assert_eq!(state.mode, FileMode::SaveAs);
+                assert_eq!(state.input, "untitled.tex");
+            }
+            _ => panic!("save as dialog expected"),
+        }
+    }
+
+    #[test]
+    fn open_dialog_loads_a_file() {
+        let dir = std::env::temp_dir().join(format!("mut-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "\\documentclass{article}\n").unwrap();
+        let mut app = app();
+        app.overlay = Some(Overlay::FileDialog(FileDialogState::new(
+            FileMode::Open,
+            dir.clone(),
+            "paper.tex".to_string(),
+        )));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.buffer.path(), Some(path.as_path()));
+        assert!(app.overlay().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn save_as_shortcut_opens_the_dialog() {
+        let mut app = app();
+        app.handle_key(KeyEvent::new(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        match app.overlay() {
+            Some(Overlay::FileDialog(state)) => assert_eq!(state.mode, FileMode::SaveAs),
+            _ => panic!("save as dialog expected"),
+        }
     }
 }

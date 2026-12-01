@@ -6,7 +6,9 @@
 pub mod card;
 pub mod commit;
 pub mod complete;
+pub mod confirm;
 pub mod editor;
+pub mod file_dialog;
 pub mod help;
 pub mod inspector;
 pub mod license;
@@ -95,6 +97,8 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::License(state) => license::render(app, frame, area, state),
             Overlay::Settings(state) => settings::render(app, frame, area, state),
             Overlay::ResetKeys => reset::render(app, frame, area),
+            Overlay::FileDialog(state) => file_dialog::render(app, frame, area, state),
+            Overlay::Confirm(state) => confirm::render(app, frame, area, state),
         }
     }
 

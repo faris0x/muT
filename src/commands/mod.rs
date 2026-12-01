@@ -62,6 +62,8 @@ pub const INSPECTOR_FILES: &str = "view.inspector_files";
 pub const INSPECTOR_OUTLINE: &str = "view.inspector_outline";
 pub const INSPECTOR_GIT: &str = "view.inspector_git";
 pub const SAVE: &str = "file.save";
+pub const SAVE_AS: &str = "file.save_as";
+pub const OPEN: &str = "file.open";
 pub const FILE_RELOAD: &str = "file.reload";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
@@ -143,6 +145,24 @@ pub static REGISTRY: &[CommandSpec] = &[
         title: "Save",
         category: Category::File,
         keys: &[Chord::new(KeyCode::Char('s'), KeyModifiers::CONTROL)],
+    },
+    CommandSpec {
+        id: SAVE_AS,
+        title: "Save as",
+        category: Category::File,
+        keys: &[
+            Chord::new(
+                KeyCode::Char('s'),
+                KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
+            ),
+            Chord::new(KeyCode::Char('S'), KeyModifiers::CONTROL),
+        ],
+    },
+    CommandSpec {
+        id: OPEN,
+        title: "Open file",
+        category: Category::File,
+        keys: &[Chord::new(KeyCode::Char('o'), KeyModifiers::CONTROL)],
     },
     CommandSpec {
         id: TOGGLE_INSPECTOR,

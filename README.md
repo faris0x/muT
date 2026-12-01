@@ -39,7 +39,9 @@ card once per session and keeps working either way.
 
 | Key | Action |
 |---|---|
-| `Ctrl+S` | Save |
+| `Ctrl+S` | Save, or Save As for an untitled buffer |
+| `Ctrl+Shift+S` | Save as |
+| `Ctrl+O` | Open a file |
 | `Ctrl+Q` | Quit |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+A` | Select all |
@@ -117,6 +119,11 @@ in the working tree. Enter shows a diff, `s` stages, `S` stages everything,
 `b` shows blame. Every Git
 call runs on a worker thread. A project that is not its own repository keeps
 the Git tab empty and `mut check` explains why.
+
+Ctrl+S on an untitled buffer opens a file dialog with a name already filled
+in. Ctrl+Shift+S opens it for a saved buffer, and Ctrl+O opens it to load a
+file. The dialog lists directories first, hides dotfiles, uses Tab to complete
+a name and asks before overwriting an existing file.
 
 The Files tab also opens images. PNG, JPEG, GIF, WebP, BMP and TIFF are decoded
 and shown in the editor pane through the Kitty graphics protocol. While an

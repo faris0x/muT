@@ -341,3 +341,14 @@ fn settings_editor_shows_suggestion_toggles() {
     assert!(text.contains("Ghost text"));
     assert!(text.contains("on"));
 }
+
+#[test]
+fn file_dialog_shows_the_directory_and_name() {
+    let mut app = App::with_size(None, 90, 30);
+    app.handle_key(ctrl('s'));
+    let buffer = render(&app, 90, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Save as"));
+    assert!(text.contains("save as: untitled.tex"));
+    assert!(text.contains("Enter save"));
+}
