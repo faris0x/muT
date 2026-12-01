@@ -5,6 +5,7 @@
 
 pub mod card;
 pub mod commit;
+pub mod complete;
 pub mod editor;
 pub mod help;
 pub mod inspector;
@@ -137,4 +138,6 @@ fn render_editor_pane(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
     frame.render_widget(block, area);
     editor::render(app, frame, inner, theme);
+    complete::render_ghost(app, frame, inner, theme);
+    complete::render(app, frame, inner, theme);
 }

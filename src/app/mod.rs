@@ -19,6 +19,7 @@ use crossterm::event::{
 use crate::commands::{self, Category, CommandSpec, Keymap, REGISTRY};
 use crate::config::Config;
 use crate::doc::buffer::Buffer;
+use crate::doc::complete;
 use crate::doc::cursor::Cursor;
 use crate::doc::history::{Edit, Group, History, Transaction};
 use crate::doc::outline::{self, OutlineItem};
@@ -31,6 +32,7 @@ use crate::git;
 use crate::pdf;
 use crate::term;
 use crate::term::kitty;
+use crate::tex::index::CompletionIndex;
 use crate::tex::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
 use crate::ui;
 use crate::ui::card;
@@ -107,6 +109,13 @@ pub enum Overlay {
 pub enum Focus {
     Editor,
     Inspector,
+}
+
+/// The live completion popup: what is being completed and the filtered items.
+pub struct CompletionState {
+    pub context: complete::Context,
+    pub items: Vec<complete::Item>,
+    pub selected: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,6 +393,12 @@ pub struct App {
     pub keymap: Keymap,
     pub theme: Theme,
     pub syntax: SyntaxCache,
+    pub completion: Option<CompletionState>,
+    pub completion_index: Arc<CompletionIndex>,
+    completion_rx: Option<Receiver<CompletionIndex>>,
+    completion_due: Option<Instant>,
+    /// Character offsets still to visit after an accepted template.
+    tab_stops: Vec<usize>,
     pub inspector: Inspector,
     pub focus: Focus,
     pub build: BuildState,
@@ -534,6 +549,11 @@ impl App {
             keymap,
             theme,
             syntax,
+            completion: None,
+            completion_index: Arc::new(CompletionIndex::baseline()),
+            completion_rx: None,
+            completion_due: None,
+            tab_stops: Vec::new(),
             inspector: Inspector::default(),
             focus: Focus::Editor,
             build: BuildState::Idle,
@@ -597,6 +617,7 @@ impl App {
             app.open_image(path);
         }
         app.restore_workspace(target_path.as_deref(), restore);
+        app.request_completion_index();
         app.request_logo();
         if persist && kitty::available() && !kitty::force_ltr_enabled() {
             app.set_message("Kitty reverses RTL text twice: add `force_ltr yes` to kitty.conf");
@@ -691,6 +712,7 @@ impl App {
             }
         }
         self.workspace = workspace;
+        self.schedule_completion();
         self.active_stamp = active_path.as_deref().and_then(stamp);
         self.last_disk_check = Instant::now();
         self.rebuild_wrap();
@@ -1185,6 +1207,8 @@ impl App {
             self.poll_setup();
             self.poll_logo();
             self.tick_project();
+            self.poll_completion();
+            self.tick_completion();
             self.tick_build();
             self.tick_preview();
             self.tick_image();
@@ -1251,6 +1275,7 @@ impl App {
         self.dirty = true;
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn handle_key(&mut self, key: KeyEvent) {
         if self.setup.is_some() {
             self.handle_setup_key(key);
@@ -1291,6 +1316,52 @@ impl App {
             self.prepare();
             self.dirty = true;
             return;
+        }
+
+        if key.code != KeyCode::Tab {
+            self.tab_stops.clear();
+        }
+
+        if self.focus == Focus::Editor
+            && (key.modifiers == KeyModifiers::NONE || key.modifiers == KeyModifiers::SHIFT)
+        {
+            if key.code == KeyCode::Tab {
+                if self.completion.is_some() {
+                    self.accept_completion();
+                    self.prepare();
+                    self.dirty = true;
+                    return;
+                }
+                if !self.tab_stops.is_empty() {
+                    self.next_tab_stop();
+                    self.prepare();
+                    self.dirty = true;
+                    return;
+                }
+            }
+            if self.completion.is_some() {
+                match key.code {
+                    KeyCode::Up if key.modifiers == KeyModifiers::NONE => {
+                        self.move_completion(true);
+                        return;
+                    }
+                    KeyCode::Down if key.modifiers == KeyModifiers::NONE => {
+                        self.move_completion(false);
+                        return;
+                    }
+                    KeyCode::Esc => {
+                        self.completion = None;
+                        self.prepare();
+                        self.dirty = true;
+                        return;
+                    }
+                    KeyCode::Enter => {
+                        self.completion = None;
+                        self.tab_stops.clear();
+                    }
+                    _ => {}
+                }
+            }
         }
 
         if key.code == KeyCode::Esc && self.focus == Focus::Editor && self.image.is_none() {
@@ -1341,6 +1412,190 @@ impl App {
             .is_none_or(|ext| ext == "tex");
         self.syntax
             .prepare(&self.buffer, &self.theme, &theme_name, is_tex);
+        self.refresh_completion();
+    }
+
+    /// Recompute the popup for the cursor's context. Cheap enough for every
+    /// keystroke: the index is built elsewhere.
+    fn refresh_completion(&mut self) {
+        if !self.completion_allowed() {
+            self.completion = None;
+            return;
+        }
+        let line = self.buffer.line_str(self.cursor.line);
+        let Some(context) = complete::detect(&line, self.cursor.col) else {
+            self.completion = None;
+            return;
+        };
+        let items = complete::items(&self.completion_index, &context);
+        if items.is_empty() {
+            self.completion = None;
+            return;
+        }
+        self.completion = Some(CompletionState {
+            context,
+            items,
+            selected: 0,
+        });
+    }
+
+    fn completion_allowed(&self) -> bool {
+        self.focus == Focus::Editor
+            && self.overlay.is_none()
+            && self.prompt.is_none()
+            && self.setup.is_none()
+            && self.image.is_none()
+    }
+
+    /// The dim suffix shown after the cursor.
+    pub fn ghost_text(&self) -> Option<String> {
+        if let Some(state) = self.completion.as_ref() {
+            let item = state.items.get(state.selected)?;
+            let typed = match &state.context {
+                complete::Context::Command { prefix, .. } => format!("\\{prefix}"),
+                other => other.prefix().to_string(),
+            };
+            return item.ghost(&typed);
+        }
+        // A blank line inside an environment shows the tag that would close it.
+        if self.buffer.line_str(self.cursor.line).trim().is_empty() {
+            let at = self.cursor.char_index(&self.buffer);
+            if let Some(environment) = complete::open_environment(&self.buffer.text(), at) {
+                return Some(format!("\\end{{{environment}}}"));
+            }
+        }
+        None
+    }
+
+    /// Ask for a fresh index, off the UI thread.
+    fn request_completion_index(&mut self) {
+        if self.completion_rx.is_some() {
+            self.completion_due = Some(Instant::now() + Duration::from_millis(400));
+            return;
+        }
+        let root = self
+            .project
+            .as_ref()
+            .map(|project| project.root.clone())
+            .or_else(|| {
+                (!self.workspace.root().as_os_str().is_empty())
+                    .then(|| self.workspace.root().to_path_buf())
+            })
+            .or_else(|| {
+                self.buffer
+                    .path()
+                    .and_then(std::path::Path::parent)
+                    .map(Path::to_path_buf)
+            });
+        let active = self
+            .buffer
+            .path()
+            .map(|path| (path.to_path_buf(), self.buffer.text()));
+        let (tx, rx) = mpsc::channel();
+        self.completion_rx = Some(rx);
+        std::thread::spawn(move || {
+            let active = active
+                .as_ref()
+                .map(|(path, text)| (path.as_path(), text.as_str()));
+            let index = CompletionIndex::build(root.as_deref(), active);
+            let _ = tx.send(index);
+        });
+    }
+
+    fn tick_completion(&mut self) {
+        if self.completion_due.is_some_and(|due| Instant::now() >= due) {
+            self.completion_due = None;
+            self.request_completion_index();
+        }
+    }
+
+    fn schedule_completion(&mut self) {
+        self.completion_due = Some(Instant::now() + Duration::from_millis(700));
+    }
+
+    fn poll_completion(&mut self) {
+        let Some(rx) = &self.completion_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(index) => {
+                self.completion_rx = None;
+                self.completion_index = Arc::new(index);
+                self.refresh_completion();
+                self.dirty = true;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.completion_rx = None,
+        }
+    }
+
+    /// Accept the selected completion, replacing the context on the line.
+    fn accept_completion(&mut self) {
+        let Some(state) = self.completion.take() else {
+            return;
+        };
+        let Some(item) = state.items.get(state.selected).cloned() else {
+            return;
+        };
+        let (start, end) = state.context.range();
+        let before = self.cursor;
+        let start_char = self.buffer.char_index(self.cursor.line, start);
+        let end_char = self.buffer.char_index(self.cursor.line, end);
+        let removed = self.buffer.text_range(start_char, end_char);
+        self.buffer.remove(start_char, end_char);
+        self.buffer.insert(start_char, &item.insert);
+        let inserted_chars = item.insert.chars().count();
+        let after = self.cursor_at_char(start_char + inserted_chars);
+        let stops: Vec<usize> = item
+            .tab_stops
+            .iter()
+            .map(|offset| start_char + offset)
+            .collect();
+        self.cursor = match stops.first() {
+            Some(stop) => self.cursor_at_char(*stop),
+            None => after,
+        };
+        self.tab_stops = stops.into_iter().skip(1).collect();
+        self.anchor = None;
+        self.goal = None;
+        self.record(
+            start_char,
+            removed,
+            item.insert,
+            before,
+            self.cursor,
+            Group::Insert,
+        );
+        self.ensure_visible();
+        self.schedule_build();
+        self.dirty = true;
+    }
+
+    fn next_tab_stop(&mut self) {
+        if self.tab_stops.is_empty() {
+            return;
+        }
+        let stop = self.tab_stops.remove(0);
+        self.cursor = self.cursor_at_char(stop);
+        self.goal = None;
+        self.ensure_visible();
+        self.dirty = true;
+    }
+
+    fn move_completion(&mut self, up: bool) {
+        let Some(state) = &mut self.completion else {
+            return;
+        };
+        let len = state.items.len();
+        if len == 0 {
+            return;
+        }
+        state.selected = if up {
+            state.selected.saturating_sub(1)
+        } else {
+            (state.selected + 1).min(len - 1)
+        };
+        self.dirty = true;
     }
 
     fn dispatch(&mut self, id: &str) {
@@ -1373,10 +1628,7 @@ impl App {
             commands::INSPECTOR_OUTLINE => self.show_inspector(InspectorTab::Outline),
             commands::INSPECTOR_GIT => self.show_inspector(InspectorTab::Git),
             commands::REPLACE => self.open_prompt(PromptAction::ReplaceQuery, "Replace: "),
-            commands::NEWLINE => {
-                let indent = self.current_indent();
-                self.insert_text(&format!("\n{indent}"), Group::Insert);
-            }
+            commands::NEWLINE => self.smart_newline(),
             commands::TAB => {
                 let spaces = " ".repeat(self.config.editor.tab_width);
                 self.insert_text(&spaces, Group::Insert);
@@ -3427,6 +3679,10 @@ impl App {
     }
 
     fn insert_text(&mut self, text: &str, group: Group) {
+        self.insert_text_with_cursor(text, group, None);
+    }
+
+    fn insert_text_with_cursor(&mut self, text: &str, group: Group, cursor: Option<usize>) {
         if text.is_empty() {
             return;
         }
@@ -3440,14 +3696,40 @@ impl App {
         };
 
         self.buffer.insert(at, text);
-        let after = self.cursor_at_char(at + text.chars().count());
+        let cursor_at = at + cursor.unwrap_or_else(|| text.chars().count());
+        let after = self.cursor_at_char(cursor_at);
         self.cursor = after;
         self.anchor = None;
         self.record(at, removed, text.to_string(), before, after, group);
         self.goal = None;
         self.ensure_visible();
         self.schedule_build();
+        self.schedule_completion();
         self.dirty = true;
+    }
+
+    /// Enter after `\begin{...}` opens the body and supplies the closing tag.
+    fn smart_newline(&mut self) {
+        let line = self.buffer.line_str(self.cursor.line);
+        if let Some(environment) = complete::environment_just_opened(&line, self.cursor.col) {
+            let indent = self.current_indent();
+            let inner = format!("{indent}  ");
+            let item = if matches!(
+                environment.as_str(),
+                "itemize" | "enumerate" | "description"
+            ) {
+                "\\item "
+            } else {
+                ""
+            };
+            let closing = format!("{indent}\\end{{{environment}}}");
+            let text = format!("\n{inner}{item}\n{closing}");
+            let offset = 1 + inner.chars().count() + item.chars().count();
+            self.insert_text_with_cursor(&text, Group::Insert, Some(offset));
+            return;
+        }
+        let indent = self.current_indent();
+        self.insert_text(&format!("\n{indent}"), Group::Insert);
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -5336,5 +5618,91 @@ mod tests {
         let status = app.git_status.as_ref().expect("git status");
         assert_eq!(status.branch, "main");
         let _ = std::fs::remove_dir_all(&root);
+    }
+    fn typed(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            app.handle_key(key(KeyCode::Char(ch)));
+        }
+    }
+
+    #[test]
+    fn tab_accepts_a_command_completion() {
+        let mut app = app();
+        typed(&mut app, "\\sec");
+        assert!(app.completion.is_some());
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.line_str(0), "\\section{}");
+        assert_eq!(app.cursor.col, 9);
+    }
+
+    #[test]
+    fn enter_does_not_accept_a_completion() {
+        let mut app = app();
+        typed(&mut app, "\\sec");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.completion.is_none());
+        assert_eq!(app.buffer.text(), "\\sec\n");
+    }
+
+    #[test]
+    fn ghost_text_shows_the_untyped_suffix() {
+        let mut app = app();
+        typed(&mut app, "\\sec");
+        assert_eq!(app.ghost_text().as_deref(), Some("tion{}"));
+    }
+
+    #[test]
+    fn environment_completion_supplies_the_closing_brace() {
+        let mut app = app();
+        typed(&mut app, "\\begin{fig");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.line_str(0), "\\begin{figure}");
+    }
+
+    #[test]
+    fn the_rich_environment_is_the_second_item() {
+        let mut app = app();
+        typed(&mut app, "\\begin{fig");
+        app.handle_key(key(KeyCode::Down));
+        app.handle_key(key(KeyCode::Tab));
+        let text = app.buffer.text();
+        assert!(text.starts_with("\\begin{figure}\n"));
+        assert!(text.contains("\\caption{}"));
+        assert!(text.contains("\\end{figure}"));
+    }
+
+    #[test]
+    fn tab_walks_the_template_stops() {
+        let mut app = app();
+        typed(&mut app, "\\fra");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.line_str(0), "\\frac{}{}");
+        assert_eq!(app.cursor.col, 6);
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.cursor.col, 8);
+    }
+
+    #[test]
+    fn argument_completion_uses_the_project_index() {
+        let mut app = app();
+        let mut index = CompletionIndex::baseline();
+        index.labels.push("sec:intro".to_string());
+        app.completion_index = Arc::new(index);
+        app.buffer = Buffer::from_text("\\ref{sec:");
+        app.cursor = Cursor { line: 0, col: 9 };
+        app.prepare();
+        assert!(app.completion.is_some());
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.buffer.line_str(0), "\\ref{sec:intro}");
+    }
+
+    #[test]
+    fn smart_enter_opens_and_closes_a_list() {
+        let mut app = app();
+        typed(&mut app, "\\begin{itemize}");
+        app.handle_key(key(KeyCode::Enter));
+        let text = app.buffer.text();
+        assert!(text.contains("\\item "));
+        assert!(text.trim_end().ends_with("\\end{itemize}"));
     }
 }

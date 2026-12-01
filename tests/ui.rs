@@ -302,3 +302,30 @@ fn arabic_is_shaped_and_reordered_in_the_editor() {
     assert!(text.chars().any(|ch| matches!(ch, '\u{FE70}'..='\u{FEFF}')));
     assert!(text.contains(' '));
 }
+
+#[test]
+fn completion_popup_lists_commands_and_descriptions() {
+    let mut app = App::with_size(None, 90, 24);
+    for ch in "\\sec".chars() {
+        app.handle_key(key(KeyCode::Char(ch)));
+    }
+    let buffer = render(&app, 90, 24);
+    let text = text(&buffer);
+    assert!(text.contains("commands"));
+    assert!(text.contains("\\section"));
+    assert!(text.contains("section heading"));
+    assert!(text.contains("tion{}"));
+}
+
+#[test]
+fn completion_popup_marks_the_rich_environment() {
+    let mut app = App::with_size(None, 90, 24);
+    for ch in "\\begin{fig".chars() {
+        app.handle_key(key(KeyCode::Char(ch)));
+    }
+    let buffer = render(&app, 90, 24);
+    let text = text(&buffer);
+    assert!(text.contains("environments"));
+    assert!(text.contains("figure *"));
+    assert!(text.contains("with a skeleton"));
+}

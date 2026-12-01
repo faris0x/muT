@@ -8,8 +8,9 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 7 of the rewrite: the workspace, the rebuild loop, the live page preview,
-SyncTeX, the project layer and Git. PhiTeX
+Phase 8 of the rewrite: context-aware LaTeX completion, on top of the
+workspace, the rebuild loop, the live page preview, SyncTeX, the project layer
+and Git. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
@@ -65,13 +66,28 @@ card once per session and keeps working either way.
 | Click in the preview | Jump to the source line |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
-| `Enter` | New line, keeping the indentation |
-| `Tab` | Four spaces |
+| `Enter` | New line, keeping the indentation; opens the body after `\begin{...}` |
+| `Tab` | Accept a completion, visit the next template stop, else four spaces |
 | `Esc` | Clear a selection; otherwise open Settings (editor) |
 | `Tab` / `Shift+Tab` in Settings | Next / previous tab |
 | `f` in the license | Switch between the summary and the full terms |
 | `Alt+L` | Open the licence |
 | `Ctrl+Alt+R` | Reset keybindings, after a confirmation card |
+
+Completion is LaTeX-aware, never plain word completion. Typing `\` offers
+control sequences, `\begin{` and `\end{` offer environments, and the
+arguments of `\usepackage`, `\ref`, `\cite`, `\input` and
+`\includegraphics` offer packages, labels, keys, files and images. The index
+starts from the kernel, the standard classes and a broad package set, then
+adds the project's own `\newcommand`/`\newenvironment` definitions and every
+package the document loads. Labels, BibTeX keys and file names come from the
+project. The popup shows signatures and descriptions; the best match also
+appears as dim ghost text after the cursor. Tab accepts the selection or the
+ghost; Enter closes the popup and inserts a newline, never a completion. Inside
+a finished template, Tab walks the argument stops. Environments come plain and
+with a skeleton, the latter marked `*`; the skeleton fills in `\centering`,
+`\caption`, `\label` and list items where they belong. A blank line inside an
+environment shows its closing tag as ghost text. See `docs/completion.md`.
 
 The editor opens any UTF-8 file. Arabic is shaped into its contextual forms and
 laid out with the Unicode bidi algorithm: runs are ordered visually while the

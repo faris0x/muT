@@ -8,6 +8,8 @@
 //! through kpathsea.
 
 pub mod embedded;
+pub mod index;
+pub mod knowledge;
 pub mod shelf_source;
 pub mod synctex;
 

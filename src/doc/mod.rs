@@ -6,6 +6,7 @@
 
 pub mod bidi;
 pub mod buffer;
+pub mod complete;
 pub mod cursor;
 pub mod history;
 pub mod outline;

@@ -87,6 +87,13 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         spans.push(Span::styled(" ", base));
     }
 
+    if let Some((title, kind)) = breadcrumb(app) {
+        spans.push(Span::styled(
+            format!(" {kind} {title} "),
+            base.fg(theme.dim),
+        ));
+    }
+
     if let Some(project) = &app.project {
         if app.buffer.path() != Some(project.default_entrypoint().as_path()) {
             spans.push(Span::styled(
@@ -117,6 +124,26 @@ fn render_normal(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     }
 
     frame.render_widget(Paragraph::new(Line::from(spans)).style(base), area);
+}
+
+/// The section the cursor is inside, from the outline.
+fn breadcrumb(app: &App) -> Option<(String, &'static str)> {
+    let path = app.buffer.path()?;
+    let item = app
+        .outline
+        .iter()
+        .rev()
+        .find(|item| item.file == path && item.line <= app.cursor.line && item.level < 5)?;
+    let mut title = item.title.clone();
+    let width = usize::from(app.width).saturating_div(4).max(8);
+    if title.chars().count() > width {
+        title = title
+            .chars()
+            .take(width.saturating_sub(1))
+            .collect::<String>()
+            + "…";
+    }
+    Some((title, item.kind.label()))
 }
 
 fn render_prompt(prompt: &crate::app::Prompt, frame: &mut Frame, area: Rect, theme: &Theme) {

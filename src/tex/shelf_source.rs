@@ -358,6 +358,26 @@ impl PackSource for Packs {
     }
 }
 
+/// Read a distribution file's text, for the completion index. The index is
+/// built off the UI thread, so fetching a pack here cannot stall the editor.
+pub fn read_file(name: &str) -> Option<String> {
+    static FILES: Mutex<Option<(PathBuf, Arc<Files>)>> = Mutex::new(None);
+    let cache = crate::config::paths::cache_dir().join("phitex");
+    let files = {
+        let mut cached = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+        match cached.as_ref() {
+            Some((dir, files)) if dir == &cache => files.clone(),
+            _ => {
+                let files = files(&cache, "pdflatex").ok()?;
+                *cached = Some((cache.clone(), files.clone()));
+                files
+            }
+        }
+    };
+    let (_, bytes) = files.find_in(name, "tex")?;
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
 fn files(cache: &Path, engine: &str) -> Result<Arc<Files>, String> {
     let index = index(cache)?;
     let source = Arc::new(Packs {
