@@ -24,6 +24,40 @@ pub fn available() -> bool {
     })
 }
 
+/// Whether kitty is configured to leave RTL text in logical order. μT does
+/// its own bidi, so kitty must not reverse the runs again.
+pub fn force_ltr_enabled() -> bool {
+    let path = std::env::var_os("KITTY_CONFIG_DIRECTORY")
+        .map(std::path::PathBuf::from)
+        .map(|directory| directory.join("kitty.conf"))
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .map(|base| base.join("kitty/kitty.conf"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .map(|home| home.join(".config/kitty/kitty.conf"))
+        });
+    let Some(path) = path else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let mut enabled = false;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some(value) = line.strip_prefix("force_ltr") else {
+            continue;
+        };
+        let value = value.trim().to_ascii_lowercase();
+        enabled = matches!(value.as_str(), "yes" | "true" | "1" | "y");
+    }
+    enabled
+}
+
 /// Remove every image this terminal is holding.
 pub fn delete_all(out: &mut impl Write) {
     let _ = out.write_all(b"\x1b_Ga=d,d=A\x1b\\");

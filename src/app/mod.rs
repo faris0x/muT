@@ -598,6 +598,9 @@ impl App {
         }
         app.restore_workspace(target_path.as_deref(), restore);
         app.request_logo();
+        if persist && kitty::available() && !kitty::force_ltr_enabled() {
+            app.set_message("Kitty reverses RTL text twice: add `force_ltr yes` to kitty.conf");
+        }
         app
     }
 

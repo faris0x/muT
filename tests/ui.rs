@@ -293,7 +293,12 @@ fn arabic_is_shaped_and_reordered_in_the_editor() {
     app.buffer = Buffer::from_text("مرحبا بالعالم");
     app.rebuild_wrap();
 
-    let text = text(&render(&app, 80, 24));
+    let buffer = render(&app, 80, 24);
+    let text = text(&buffer);
+    for y in 0..4 {
+        let row: String = (0..40).map(|x| buffer[(x, y)].symbol()).collect();
+        println!("row {y}: {row:?}");
+    }
     assert!(text.chars().any(|ch| matches!(ch, '\u{FE70}'..='\u{FEFF}')));
     assert!(text.contains(' '));
 }

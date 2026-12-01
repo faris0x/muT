@@ -224,6 +224,9 @@ cargo test
 ## Requirements
 
 - A terminal with the Kitty graphics protocol. Kitty is the supported terminal.
+- Kitty users need `force_ltr yes` in `kitty.conf`. μT applies the bidi
+  algorithm itself, and without that option Kitty reverses Arabic a second
+  time through HarfBuzz.
 - Rust 1.90 or newer to build.
 - No TeX installation. The first build of a document fetches its packages from
   Shelf and caches them; later builds work offline.
