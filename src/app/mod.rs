@@ -1214,7 +1214,10 @@ impl App {
                     Event::Mouse(mouse)
                         if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
                     {
-                        self.handle_preview_click(mouse.column, mouse.row);
+                        let handled = self.handle_editor_click(mouse.column, mouse.row);
+                        if !handled {
+                            self.handle_preview_click(mouse.column, mouse.row);
+                        }
                     }
                     _ => {}
                 }
@@ -2173,6 +2176,45 @@ impl App {
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
+    )]
+    /// A left click in the editor body places the cursor. The cell is mapped
+    /// back through the wrapped and bidi-ordered row.
+    fn handle_editor_click(&mut self, column: u16, row: u16) -> bool {
+        if self.image.is_some()
+            || self.overlay.is_some()
+            || self.setup.is_some()
+            || self.prompt.is_some()
+        {
+            return false;
+        }
+        let area = crate::ui::editor_rect(self);
+        if column < area.x
+            || column >= area.x.saturating_add(area.width)
+            || row < area.y
+            || row >= area.y.saturating_add(area.height)
+        {
+            return false;
+        }
+        let target_row = self
+            .scroll
+            .saturating_add(usize::from(row.saturating_sub(area.y)));
+        let gutter = self.gutter_width();
+        let visual = usize::from(column.saturating_sub(area.x).saturating_sub(gutter));
+        let (line, col) = self.wrap.pos_at(&self.buffer, target_row, visual);
+        self.cursor = Cursor { line, col };
+        self.anchor = None;
+        self.goal = None;
+        self.focus = Focus::Editor;
+        self.ensure_visible();
+        self.prepare();
+        self.dirty = true;
+        true
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
     )]
     fn handle_preview_click(&mut self, column: u16, row: u16) {
         if !self.preview_visible() {
@@ -4942,6 +4984,32 @@ mod tests {
         let first = app.preview_due;
         app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
         assert!(app.preview_due >= first);
+    }
+
+    #[test]
+    fn a_click_in_the_editor_places_the_cursor() {
+        let mut app = App::with_size(None, 80, 24);
+        app.setup = None;
+        app.buffer = Buffer::from_text("hello\nworld");
+        app.rebuild_wrap();
+        let area = crate::ui::editor_rect(&app);
+        let gutter = app.gutter_width();
+        assert!(app.handle_editor_click(area.x + gutter + 2, area.y + 1));
+        assert_eq!(app.cursor.line, 1);
+        assert_eq!(app.cursor.col, 2);
+    }
+
+    #[test]
+    fn an_arabic_click_lands_inside_the_run() {
+        let mut app = App::with_size(None, 80, 24);
+        app.setup = None;
+        app.buffer = Buffer::from_text("مرحبا");
+        app.rebuild_wrap();
+        let area = crate::ui::editor_rect(&app);
+        let gutter = app.gutter_width();
+        assert!(app.handle_editor_click(area.x + gutter, area.y));
+        assert_eq!(app.cursor.line, 0);
+        assert!(app.cursor.col <= 5);
     }
 
     #[test]

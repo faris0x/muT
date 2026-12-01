@@ -61,6 +61,7 @@ card once per session and keeps working either way.
 | `i` | Invert the page (preview) |
 | `Shift+Left` / `Shift+Right` | Widen / narrow the right pane (inspector focus) |
 | Enter on an image in Files | View it in the editor, inspector focus |
+| Click in the editor | Place the cursor |
 | Click in the preview | Jump to the source line |
 | Arrows, `Home`, `End`, `PgUp`, `PgDn` | Move |
 | `Shift` with movement | Extend selection |
