@@ -2082,6 +2082,7 @@ impl App {
             .any(|directory| directory.as_path() == path)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn build(&mut self, manual: bool) {
         if matches!(self.build, BuildState::Building { .. }) {
             if manual {
@@ -2128,20 +2129,36 @@ impl App {
             }
         };
 
-        let mut files: Vec<(PathBuf, String)> = self
-            .buffers
-            .iter()
-            .filter_map(|document| {
-                document.buffer.path().and_then(|file| {
-                    (file != path.as_path()).then(|| (file.to_path_buf(), document.buffer.text()))
-                })
-            })
-            .collect();
+        // PhiTeX's buffer override path does not preserve non-ASCII text
+        // reliably. Save modified included files first and let the engine
+        // read them from disk; clean buffers need no override at all.
+        for document in &mut self.buffers {
+            let Some(file) = document.buffer.path().map(PathBuf::from) else {
+                continue;
+            };
+            if file == path || !document.buffer.modified() {
+                continue;
+            }
+            if let Err(error) = document.buffer.save(&file) {
+                self.set_message(format!("Cannot save {}: {error}", file.display()));
+                return;
+            }
+            document.buffer.set_modified(false);
+            document.history.mark_saved();
+            document.stamp = stamp(&file);
+        }
         if let Some(file) = &active {
-            if file != &path {
-                files.push((file.clone(), self.buffer.text()));
+            if file != &path && self.buffer.modified() {
+                if let Err(error) = self.buffer.save(file) {
+                    self.set_message(format!("Cannot save {}: {error}", file.display()));
+                    return;
+                }
+                self.buffer.set_modified(false);
+                self.history.mark_saved();
+                self.active_stamp = stamp(file);
             }
         }
+        let files: Vec<(PathBuf, String)> = Vec::new();
 
         let Some(tx) = &self.build_tx else {
             self.set_message("The build worker is not running");
