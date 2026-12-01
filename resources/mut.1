@@ -1,7 +1,7 @@
 .\" Man page for mut
 .\" Auto-generated. Send corrections to the maintainer.
 
-.TH MUT 1 "2026-11-30" "2.0.0-alpha.19" "User Commands"
+.TH MUT 1 "2026-11-30" "2.0.0-alpha.20" "User Commands"
 
 .SH NAME
 mut \- a terminal LaTeX studio (μT)
@@ -28,6 +28,11 @@ The editor owns the left of the screen. The inspector on the right shows the
 compiled page, the build log and the problems. The engine is PhiTeX, and its
 files come from Shelf, so the first build fetches what it needs and later
 builds work offline.
+.PP
+Arabic text is shaped into its contextual forms and ordered with the Unicode
+bidi algorithm. The line stays anchored at the left, the caret and selection
+follow logical characters, and the arrow keys move logically. XeLaTeX projects
+build Arabic with fontspec and a font from Shelf.
 .PP
 The Files tab opens images as well as text. PNG, JPEG, GIF, WebP, BMP and TIFF
 are shown in the editor pane through the Kitty graphics protocol, and GIFs

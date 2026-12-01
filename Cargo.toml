@@ -1,6 +1,6 @@
 [package]
 name = "mut"
-version = "2.0.0-alpha.19"
+version = "2.0.0-alpha.20"
 edition = "2021"
 rust-version = "1.90"
 description = "A terminal LaTeX studio (μT)"
@@ -34,6 +34,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Document and text layers, used from phase 1 onward.
 ropey = { version = "2.0.0-beta.1", features = ["metric_chars"] }
 unicode-segmentation = "1"
+unicode-bidi = "0.3"
 unicode-width = "0.2"
 
 # LaTeX engine, wired up in phase 3. Pinned to a reviewed revision because the

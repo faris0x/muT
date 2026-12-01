@@ -72,8 +72,12 @@ card once per session and keeps working either way.
 | `Alt+L` | Open the licence |
 | `Ctrl+Alt+R` | Reset keybindings, after a confirmation card |
 
-The editor opens any UTF-8 file. Opening a `.tex` file discovers its root, so an
-included section opens inside the paper that includes it. The Files tab shows
+The editor opens any UTF-8 file. Arabic is shaped into its contextual forms and
+laid out with the Unicode bidi algorithm: runs are ordered visually while the
+line box stays anchored at the left, and the cursor and selection still count
+logical characters. Arrow keys move logically. XeLaTeX projects can then set
+Arabic with `fontspec` and Amiri from Shelf. Opening a `.tex` file discovers its
+root, so an included section opens inside the paper that includes it. The Files tab shows
 the workspace tree; `r` makes a selected document the root and `f` filters the
 tree. The Outline tab lists sections, floats, equations and labels, and Enter
 jumps to the source. Open files, cursors and expanded directories are restored

@@ -6,6 +6,7 @@
 //! The map is the single authority for turning a logical cursor position into
 //! a screen row and column, and back again for clicks and vertical movement.
 
+use crate::doc::bidi;
 use crate::doc::buffer::Buffer;
 use crate::doc::cursor::Cursor;
 use crate::doc::text;
@@ -22,8 +23,8 @@ pub struct WrapMap {
     width: usize,
     buffer_id: u64,
     version: u64,
-    tab_width: usize,
     rows: Vec<Vec<Row>>,
+    bidi: Vec<Vec<bidi::VisualRow>>,
     row_starts: Vec<usize>,
     total: usize,
 }
@@ -33,14 +34,22 @@ impl WrapMap {
         let width = width.max(1);
         let tab_width = tab_width.max(1);
         let mut rows = Vec::with_capacity(buffer.line_count());
+        let mut visual = Vec::with_capacity(buffer.line_count());
         let mut row_starts = Vec::with_capacity(buffer.line_count() + 1);
         let mut total = 0;
 
         for line in 0..buffer.line_count() {
             row_starts.push(total);
-            let line_rows = wrap_line(&buffer.line_str(line), width, tab_width);
+            let line_text = buffer.line_str(line);
+            let base = bidi::base_direction(&line_text);
+            let line_rows = wrap_line(&line_text, width, tab_width);
+            let line_visual = line_rows
+                .iter()
+                .map(|row| bidi::visual_row(&line_text, row.start, row.end, base, tab_width))
+                .collect::<Vec<_>>();
             total += line_rows.len();
             rows.push(line_rows);
+            visual.push(line_visual);
         }
         row_starts.push(total);
 
@@ -48,8 +57,8 @@ impl WrapMap {
             width,
             buffer_id: buffer.id(),
             version: buffer.version(),
-            tab_width,
             rows,
+            bidi: visual,
             row_starts,
             total,
         }
@@ -103,50 +112,31 @@ impl WrapMap {
             .iter()
             .position(|row| col < row.end)
             .unwrap_or(rows.len().saturating_sub(1));
-        let row = rows[index];
-        let text = buffer.line_str(line);
-        let slice = text::slice_chars(&text, row.start, col);
-        let visual = text::width(&slice, self.tab_width);
-        (self.row_starts[line] + index, visual)
+        let cell = bidi::caret_cell(&self.bidi[line][index], col);
+        (self.row_starts[line] + index, cell)
     }
 
     /// Screen position to a logical position.
     pub fn pos_at(&self, buffer: &Buffer, row: usize, visual_col: usize) -> (usize, usize) {
         let (line, index) = self.line_of_row(row);
-        let span = self.rows[line][index];
         let text = buffer.line_str(line);
-        let clusters = text::graphemes(&text);
-        let mut width = 0;
-        let mut col = span.start;
-
-        for cluster in clusters
-            .iter()
-            .filter(|cluster| cluster.start >= span.start && cluster.end <= span.end)
-        {
-            let cell = text::grapheme_cells(cluster, width, self.tab_width);
-            if width + cell > visual_col {
-                break;
-            }
-            width += cell;
-            col = cluster.end;
-        }
-
+        let col = bidi::logical_at(&self.bidi[line][index], visual_col);
         (line, col.min(text.chars().count()))
     }
 
+    /// Bidi-ordered glyphs for one visual row.
+    pub fn visual_row(&self, line: usize, index: usize) -> &bidi::VisualRow {
+        &self.bidi[line][index.min(self.bidi[line].len().saturating_sub(1))]
+    }
+
     /// The text of one visual row, with tabs expanded.
-    pub fn row_text(&self, buffer: &Buffer, line: usize, index: usize) -> String {
-        let span = self.rows[line][index];
-        let text = buffer.line_str(line);
-        text::expand_tabs(
-            &text::slice_chars(&text, span.start, span.end),
-            self.tab_width,
-        )
+    pub fn row_text(&self, _buffer: &Buffer, line: usize, index: usize) -> String {
+        self.visual_row(line, index).text()
     }
 
     /// Display width of one visual row.
-    pub fn row_width(&self, buffer: &Buffer, line: usize, index: usize) -> usize {
-        text::width(&self.row_text(buffer, line, index), self.tab_width)
+    pub fn row_width(&self, _buffer: &Buffer, line: usize, index: usize) -> usize {
+        self.visual_row(line, index).width
     }
 }
 
@@ -259,6 +249,17 @@ mod tests {
                     "round trip failed at {line}:{col}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn arabic_carets_round_trip_inside_a_run() {
+        let buffer = Buffer::from_text("مرحبا");
+        let wrap = WrapMap::build(&buffer, 20, 4);
+        for col in 1..=4 {
+            let (row, cell) = wrap.cursor_at(&buffer, Cursor { line: 0, col });
+            let (line, back) = wrap.pos_at(&buffer, row, cell);
+            assert_eq!((line, back), (0, col), "column {col}");
         }
     }
 

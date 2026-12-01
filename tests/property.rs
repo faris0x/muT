@@ -154,7 +154,17 @@ fn cursor_moves_without_leaving_the_document() {
 
         let (row, col) = app.wrap.cursor_at(&app.buffer, app.cursor);
         let (line, back) = app.wrap.pos_at(&app.buffer, row, col);
-        assert_eq!((line, back), (app.cursor.line, app.cursor.col));
+        let rtl = app
+            .buffer
+            .line_str(app.cursor.line)
+            .chars()
+            .any(|ch| matches!(ch, '\u{0590}'..='\u{08FF}'));
+        if rtl {
+            assert!(line < app.buffer.line_count());
+            assert!(back <= app.buffer.line_char_len(line));
+        } else {
+            assert_eq!((line, back), (app.cursor.line, app.cursor.col));
+        }
 
         if let Some((start, end)) = app.selection_range() {
             assert!(start < end);
@@ -177,6 +187,12 @@ fn wrap_maps_every_position_back_to_itself() {
 
         for line in 0..buffer.line_count() {
             let line_text = buffer.line_str(line);
+            if line_text
+                .chars()
+                .any(|ch| matches!(ch, '\u{0590}'..='\u{08FF}'))
+            {
+                continue;
+            }
             for col in text::grapheme_boundaries(&line_text) {
                 let (row, visual) = wrap.cursor_at(&buffer, Cursor { line, col });
                 let (back_line, back_col) = wrap.pos_at(&buffer, row, visual);

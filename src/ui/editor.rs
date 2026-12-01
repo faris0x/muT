@@ -11,7 +11,6 @@ use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::App;
-use crate::doc::text;
 use crate::ui::syntax::SynSpan;
 use crate::ui::theme::Theme;
 
@@ -32,8 +31,6 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
     let gutter = app.gutter_width();
     let rows = usize::from(area.height);
     let mut lines: Vec<Line> = Vec::with_capacity(rows);
-    let mut last_line = usize::MAX;
-    let mut line_text = String::new();
     let number_width = usize::from(gutter.saturating_sub(2));
     let selection = app.selection_range();
 
@@ -42,11 +39,6 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
 
     for row in first..last {
         let (line, index) = app.wrap.line_of_row(row);
-        if line != last_line {
-            line_text = app.buffer.line_str(line);
-            last_line = line;
-        }
-
         let spans = app.wrap.rows_for_line(line);
         let span = spans[index.min(spans.len().saturating_sub(1))];
 
@@ -58,7 +50,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, theme: &Theme) {
         };
 
         let selected_range = selection_in_row(app, selection, line, span);
-        let text_spans = row_spans(app, line, &line_text, span, selected_range, background);
+        let text_spans = row_spans(app, line, index, selected_range, background);
 
         let number = if index == 0 {
             format!("{:>number_width$}", line + 1)
@@ -138,61 +130,43 @@ struct Piece {
 fn row_spans(
     app: &App,
     line: usize,
-    line_text: &str,
-    span: crate::doc::wrap::Row,
+    index: usize,
     selected: Option<(usize, usize)>,
     background: Color,
 ) -> Vec<Piece> {
     let theme = &app.theme;
-    let tab_width = app.config.editor.tab_width;
     let syntax: &[SynSpan] = app.syntax.line(line);
-    let (row_start, row_end) = (span.start, span.end);
+    let visual = app.wrap.visual_row(line, index);
 
-    let mut edges = vec![row_start, row_end];
-    if let Some((start, end)) = selected {
-        edges.push(start.clamp(row_start, row_end));
-        edges.push(end.clamp(row_start, row_end));
-    }
-    for span in syntax {
-        for edge in [span.start, span.end] {
-            if edge > row_start && edge < row_end {
-                edges.push(edge);
-            }
-        }
-    }
-    edges.sort_unstable();
-    edges.dedup();
-
-    let mut pieces = Vec::new();
-    let mut column = 0;
-
-    for pair in edges.windows(2) {
-        let (start, end) = (pair[0], pair[1]);
-        if start >= end {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for glyph in &visual.glyphs {
+        if glyph.text.is_empty() {
             continue;
         }
-
         let mut style = syntax
             .iter()
-            .find(|span| span.start <= start && start < span.end)
+            .find(|span| span.start <= glyph.logical_start && glyph.logical_start < span.end)
             .map_or_else(Style::default, |span| span.style);
         style.fg = Some(style.fg.unwrap_or(theme.fg));
-        let is_selected =
-            selected.is_some_and(|(sel_start, sel_end)| start >= sel_start && end <= sel_end);
+        let is_selected = selected.is_some_and(|(sel_start, sel_end)| {
+            glyph.logical_start < sel_end && glyph.logical_end > sel_start
+        });
         style.bg = Some(if is_selected {
             theme.selection_bg
         } else {
             background
         });
 
-        let text = text::slice_chars(line_text, start, end);
-        let (expanded, next) = text::expand_tabs_from(&text, tab_width, column);
-        let width = next - column;
-        column = next;
-
+        if let Some(last) = pieces.last_mut() {
+            if last.style == style {
+                last.text.push_str(&glyph.text);
+                last.width += glyph.width;
+                continue;
+            }
+        }
         pieces.push(Piece {
-            text: expanded,
-            width,
+            text: glyph.text.clone(),
+            width: glyph.width,
             style,
         });
     }

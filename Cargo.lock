@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "mut"
-version = "2.0.0-alpha.19"
+version = "2.0.0-alpha.20"
 dependencies = [
  "base64 0.22.1",
  "color-eyre",
@@ -1473,6 +1473,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
  "ureq",

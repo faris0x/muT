@@ -4,6 +4,7 @@
 //! Document model: char-indexed rope, grapheme cursor, soft wrap and text
 //! helpers. Transactions and undo join in the next step of phase 1.
 
+pub mod bidi;
 pub mod buffer;
 pub mod cursor;
 pub mod history;

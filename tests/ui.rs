@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use r#mut::app::{App, Focus, InspectorTab};
 use r#mut::config::Config;
+use r#mut::doc::buffer::Buffer;
 use r#mut::tex::{Problem, Severity};
 use r#mut::ui;
 use r#mut::ui::theme;
@@ -283,4 +284,16 @@ fn the_about_page_shows_the_identity() {
     assert!(text.contains("Made with <3"));
     assert!(text.contains("AGPL-3.0 only"));
     assert!(text.contains("Copyright © 2026"));
+}
+
+#[test]
+fn arabic_is_shaped_and_reordered_in_the_editor() {
+    let mut app = App::with_size(None, 80, 24);
+    app.setup = None;
+    app.buffer = Buffer::from_text("مرحبا بالعالم");
+    app.rebuild_wrap();
+
+    let text = text(&render(&app, 80, 24));
+    assert!(text.chars().any(|ch| matches!(ch, '\u{FE70}'..='\u{FEFF}')));
+    assert!(text.contains(' '));
 }
