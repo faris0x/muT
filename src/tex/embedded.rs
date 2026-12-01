@@ -254,6 +254,7 @@ fn now_seconds() -> i64 {
 struct ProcessShell {
     root: PathBuf,
     next: std::sync::atomic::AtomicU64,
+    env: Vec<(String, String)>,
 }
 
 impl ProcessShell {
@@ -261,8 +262,44 @@ impl ProcessShell {
         Self {
             root: crate::config::paths::cache_dir().join("shell"),
             next: std::sync::atomic::AtomicU64::new(0),
+            env: shell_environment(),
         }
     }
+}
+
+/// latexminted looks for the TeX Live layout through `SELFAUTO*`. Derive the
+/// values from the executable itself, so shell escape still works with an
+/// installed TeX Live while the editor needs no TeX installation.
+fn shell_environment() -> Vec<(String, String)> {
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let Some(directory) =
+        std::env::split_paths(&path).find(|directory| directory.join("latexminted").is_file())
+    else {
+        return Vec::new();
+    };
+    let Ok(real) = std::fs::canonicalize(directory.join("latexminted")) else {
+        return Vec::new();
+    };
+    if !real.to_string_lossy().contains("/texmf-dist/") {
+        return Vec::new();
+    }
+    let loc = directory.to_string_lossy().into_owned();
+    let dir = directory
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let parent = directory
+        .parent()
+        .and_then(Path::parent)
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    vec![
+        ("SELFAUTOLOC".to_string(), loc),
+        ("SELFAUTODIR".to_string(), dir),
+        ("SELFAUTOPARENT".to_string(), parent),
+    ]
 }
 
 impl phitex_tex::ShellHook for ProcessShell {
@@ -294,6 +331,11 @@ impl phitex_tex::ShellHook for ProcessShell {
             .arg("-c")
             .arg(command)
             .current_dir(&directory)
+            .envs(
+                self.env
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )
             .output();
 
         let mut ran = phitex_tex::ShellRan::default();

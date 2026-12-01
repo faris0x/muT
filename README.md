@@ -8,9 +8,10 @@ The released 1.x editor lives on `v1-archive` and in the `v1.1.0` tag.
 
 ## Status
 
-Phase 8 of the rewrite: context-aware LaTeX completion, on top of the
-workspace, the rebuild loop, the live page preview, SyncTeX, the project layer
-and Git. PhiTeX
+μT 2.0 is at release-candidate stage. The editor, embedded engine, Shelf file
+packs, Arabic and XeLaTeX support, live preview, SyncTeX, project layer, Git,
+context-aware completion, file management, atomic saves, autosave and crash
+recovery are in place. PhiTeX
 runs in process. Its files come from Shelf, which serves TeX Live's files in
 packs, so no TeX installation is needed. Edits rebuild automatically after a
 short pause, in tens of milliseconds once the session is warm. The inspector's
