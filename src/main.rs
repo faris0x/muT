@@ -69,6 +69,7 @@ fn selftest_panic() -> Result<()> {
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        r#mut::fs::recovery::flush_remembered();
         term::restore_now();
         previous(info);
     }));

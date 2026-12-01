@@ -124,7 +124,12 @@ call runs on a worker thread. A project that is not its own repository keeps
 the Git tab empty and `mut check` explains why.
 
 Ctrl+N opens an untitled buffer, Ctrl+Tab cycles the open buffers and Ctrl+W
-closes the active one. Closing or quitting with unsaved text opens a card with
+closes the active one. Saves are atomic: μT writes a temporary file beside the
+target, flushes it, then renames it. A crash cannot leave a half-written file.
+The first save of a path in a session keeps a backup in the cache. Crash
+snapshots of modified buffers are written after a short pause, and a recovery
+card offers them at the next start. The Editor settings turn auto-save, the
+auto-save delay and crash recovery on or off. Closing or quitting with unsaved text opens a card with
 Save, Discard and Cancel. The command palette's Switch buffer lists every open
 buffer, including untitled ones.
 
@@ -151,8 +156,8 @@ with a transparent background, then an empty line, the version, "Made with <3
 by Faris AlFarhan" with the heart in pastel pink, the licence, and a
 bottom-centred copyright. All four theme accents are typeset in the background
 at startup. Tab switches section, Left and Right pick a field, Up and Down
-change it. Editor handles tab width, scrolloff, the completion popup and
-the inline ghost text, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
+change it. Editor handles tab width, scrolloff, the completion popup, the inline ghost text, auto-save, its delay and crash
+recovery, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
 live, and Keys lists every command; Enter then a chord fully reassigns it, so
 the old key stops working. Ctrl+Alt+R opens a confirmation card before
 clearing every override. Every change is written to
@@ -216,6 +221,9 @@ tab_width = 4
 scrolloff = 4
 suggestions = true
 ghost_text = true
+auto_save = true             # save after a pause
+auto_save_ms = 1500
+recovery = true              # crash snapshots in the cache
 
 [build]
 auto = true                 # rebuild after a pause

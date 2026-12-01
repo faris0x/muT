@@ -7,7 +7,7 @@
 //! columns, which is what the cursor, the wrap map and the renderer need.
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write as _};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -63,10 +63,7 @@ impl Buffer {
     }
 
     pub fn save<P: AsRef<Path>>(&self, path: P) -> color_eyre::Result<()> {
-        let file = File::create(path.as_ref())?;
-        let mut writer = BufWriter::new(file);
-        self.rope.write_to(&mut writer)?;
-        writer.flush()?;
+        crate::fs::save::atomic_write(path.as_ref(), self.rope.to_string().as_bytes())?;
         Ok(())
     }
 

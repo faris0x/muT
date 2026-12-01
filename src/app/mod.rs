@@ -3,7 +3,7 @@
 
 //! Application shell: state, event loop and key dispatch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,6 +28,8 @@ use crate::doc::search;
 use crate::doc::text;
 use crate::doc::wrap::WrapMap;
 use crate::fs::fileops::{self, FileDialogState, FileMode};
+use crate::fs::recovery::{self, Snapshot};
+use crate::fs::save;
 use crate::fs::session::{self, SavedCursor, Session};
 use crate::fs::workspace::Workspace;
 use crate::git;
@@ -109,6 +111,12 @@ pub enum DirtyAction {
 }
 
 #[derive(Debug)]
+pub struct RecoveryState {
+    pub entries: Vec<Snapshot>,
+    pub selected: usize,
+}
+
+#[derive(Debug)]
 pub struct DirtyState {
     pub action: DirtyAction,
     pub subject: String,
@@ -141,6 +149,7 @@ pub enum Overlay {
     Confirm(ConfirmState),
     Buffers(BufferListState),
     Dirty(DirtyState),
+    Recovery(RecoveryState),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,6 +513,11 @@ pub struct App {
     untitled_seq: u32,
     pending_close: bool,
     pending_quit: bool,
+    recovery_due: Option<Instant>,
+    auto_save_due: Option<Instant>,
+    backed_up: HashSet<PathBuf>,
+    recovered_ids: HashSet<u64>,
+    recovery_checked: bool,
 }
 
 impl App {
@@ -658,6 +672,11 @@ impl App {
             untitled_seq: 0,
             pending_close: false,
             pending_quit: false,
+            recovery_due: None,
+            auto_save_due: None,
+            backed_up: HashSet::new(),
+            recovered_ids: HashSet::new(),
+            recovery_checked: false,
         };
         app.history.mark_saved();
         app.rebuild_wrap();
@@ -666,6 +685,7 @@ impl App {
             app.open_image(path);
         }
         app.restore_workspace(target_path.as_deref(), restore);
+        app.check_recovery();
         app.request_completion_index();
         app.request_logo();
         if persist && kitty::available() && !kitty::force_ltr_enabled() {
@@ -1251,11 +1271,17 @@ impl App {
     }
 
     fn event_loop(&mut self, tui: &mut term::Tui) -> Result<()> {
-        while self.running && !term::signals::stop_requested() {
+        while self.running {
+            if term::signals::stop_requested() {
+                self.snapshot_all();
+                self.running = false;
+                break;
+            }
             self.poll_build();
             self.poll_setup();
             self.poll_logo();
             self.tick_project();
+            self.tick_failure_safety();
             self.poll_completion();
             self.tick_completion();
             self.tick_build();
@@ -3216,6 +3242,43 @@ impl App {
                 }
                 _ => {}
             },
+            Overlay::Recovery(state) => match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => state.selected = state.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    state.selected =
+                        (state.selected + 1).min(state.entries.len().saturating_sub(1));
+                }
+                KeyCode::Enter => {
+                    if let Some(snapshot) = state.entries.get(state.selected).cloned() {
+                        self.recover_snapshot(&snapshot);
+                        close = true;
+                    }
+                }
+                KeyCode::Char('a') => {
+                    let entries = state.entries.clone();
+                    if entries.is_empty() {
+                        close = true;
+                    } else {
+                        self.recover_all(&entries);
+                        close = true;
+                    }
+                }
+                KeyCode::Char('d') => {
+                    if let Some(snapshot) = state.entries.get(state.selected).cloned() {
+                        recovery::remove(&self.recovery_dir(), &snapshot);
+                        state.entries.remove(state.selected);
+                        state.selected = state.selected.min(state.entries.len().saturating_sub(1));
+                        close = state.entries.is_empty();
+                    }
+                }
+                KeyCode::Char('D') => {
+                    self.discard_all_recovery();
+                    state.entries.clear();
+                    close = true;
+                }
+                _ => {}
+            },
             Overlay::Dirty(state) => match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Left | KeyCode::Up => {
@@ -3374,7 +3437,7 @@ impl App {
                         state.field = state.field.saturating_sub(1);
                     }
                     KeyCode::Right => {
-                        state.field = (state.field + 1).min(3);
+                        state.field = (state.field + 1).min(6);
                     }
                     KeyCode::Up | KeyCode::Enter => match state.field {
                         0 => {
@@ -3388,7 +3451,13 @@ impl App {
                                 (self.config.editor.scrolloff + 1).min(20);
                         }
                         2 => self.config.editor.suggestions = !self.config.editor.suggestions,
-                        _ => self.config.editor.ghost_text = !self.config.editor.ghost_text,
+                        3 => self.config.editor.ghost_text = !self.config.editor.ghost_text,
+                        4 => self.config.editor.auto_save = !self.config.editor.auto_save,
+                        5 => self.config.editor.recovery = !self.config.editor.recovery,
+                        _ => {
+                            self.config.editor.auto_save_ms =
+                                (self.config.editor.auto_save_ms + 250).min(30_000);
+                        }
                     },
                     KeyCode::Down => match state.field {
                         0 => {
@@ -3402,7 +3471,13 @@ impl App {
                                 self.config.editor.scrolloff.saturating_sub(1);
                         }
                         2 => self.config.editor.suggestions = !self.config.editor.suggestions,
-                        _ => self.config.editor.ghost_text = !self.config.editor.ghost_text,
+                        3 => self.config.editor.ghost_text = !self.config.editor.ghost_text,
+                        4 => self.config.editor.auto_save = !self.config.editor.auto_save,
+                        5 => self.config.editor.recovery = !self.config.editor.recovery,
+                        _ => {
+                            self.config.editor.auto_save_ms =
+                                self.config.editor.auto_save_ms.saturating_sub(250).max(500);
+                        }
                     },
                     _ => {}
                 }
@@ -3851,6 +3926,7 @@ impl App {
         self.rebuild_wrap();
         self.ensure_visible();
         self.schedule_build();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         count
@@ -3916,6 +3992,7 @@ impl App {
         self.ensure_visible();
         self.schedule_build();
         self.schedule_completion();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         self.dirty = true;
@@ -3987,6 +4064,7 @@ impl App {
         self.ensure_visible();
         self.schedule_build();
         self.schedule_completion();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         self.dirty = true;
@@ -4030,6 +4108,7 @@ impl App {
         self.goal = None;
         self.ensure_visible();
         self.schedule_build();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         self.dirty = true;
@@ -4076,6 +4155,7 @@ impl App {
         self.goal = None;
         self.ensure_visible();
         self.schedule_build();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         self.dirty = true;
@@ -4106,6 +4186,7 @@ impl App {
         self.record(at, removed, String::new(), cursor, cursor, Group::Delete);
         self.ensure_visible();
         self.schedule_build();
+        self.schedule_failure_safety();
         self.completion_dismissed = None;
         self.refresh_completion();
         self.dirty = true;
@@ -4178,6 +4259,7 @@ impl App {
     }
 
     fn finish_close(&mut self) {
+        self.remove_snapshot_active();
         if self.image.take().is_some() {
             self.image_reset = true;
         }
@@ -4300,6 +4382,8 @@ impl App {
     }
 
     fn request_quit(&mut self) {
+        self.pending_close = false;
+        self.pending_quit = false;
         if self.dirty_count() == 0 {
             self.running = false;
             return;
@@ -4355,14 +4439,253 @@ impl App {
                     }
                 }
                 1 => self.finish_close(),
-                _ => {}
+                _ => {
+                    self.pending_close = false;
+                }
             },
             DirtyAction::Quit => match choice {
                 0 => self.save_all_for_quit(),
-                1 => self.running = false,
-                _ => {}
+                1 => {
+                    self.discard_all_recovery();
+                    self.running = false;
+                }
+                _ => {
+                    self.pending_quit = false;
+                }
             },
         }
+    }
+
+    fn session_root(&self) -> PathBuf {
+        self.project
+            .as_ref()
+            .map(|project| project.root.clone())
+            .or_else(|| {
+                (!self.workspace.root().as_os_str().is_empty())
+                    .then(|| self.workspace.root().to_path_buf())
+            })
+            .or_else(|| {
+                self.buffer
+                    .path()
+                    .and_then(Path::parent)
+                    .map(Path::to_path_buf)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn recovery_dir(&self) -> PathBuf {
+        recovery::session_dir(&self.session_root())
+    }
+
+    fn schedule_failure_safety(&mut self) {
+        let now = Instant::now();
+        let recovery = now + Duration::from_millis(750);
+        if self.recovery_due.is_none_or(|due| recovery < due) {
+            self.recovery_due = Some(recovery);
+        }
+        if self.config.editor.auto_save {
+            let save = now + Duration::from_millis(self.config.editor.auto_save_ms);
+            if self.auto_save_due.is_none_or(|due| save < due) {
+                self.auto_save_due = Some(save);
+            }
+        }
+    }
+
+    fn tick_failure_safety(&mut self) {
+        if self.recovery_due.is_some_and(|due| Instant::now() >= due) {
+            self.recovery_due = None;
+            self.snapshot_all();
+        }
+        if self.auto_save_due.is_some_and(|due| Instant::now() >= due) {
+            self.auto_save_due = None;
+            self.auto_save();
+        }
+    }
+
+    fn snapshot_all(&mut self) {
+        if !self.config.editor.recovery {
+            return;
+        }
+        let directory = self.recovery_dir();
+        let mut items = Vec::new();
+        if self.buffer.modified() {
+            let snapshot = self.snapshot_of_active();
+            items.push((directory.clone(), snapshot));
+        }
+        for document in &self.buffers {
+            if !document.buffer.modified() {
+                continue;
+            }
+            let snapshot = snapshot_of(
+                &document.buffer,
+                document.cursor,
+                document.scroll,
+                document.anchor,
+            );
+            items.push((directory.clone(), snapshot));
+        }
+        for (directory, snapshot) in &items {
+            let _ = recovery::write(directory, snapshot);
+        }
+        recovery::remember(items);
+    }
+
+    fn snapshot_of_active(&self) -> Snapshot {
+        snapshot_of(&self.buffer, self.cursor, self.scroll, self.anchor)
+    }
+
+    fn auto_save(&mut self) {
+        if !self.config.editor.auto_save
+            || self.overlay.is_some()
+            || self.prompt.is_some()
+            || self.setup.is_some()
+            || self.image.is_some()
+        {
+            return;
+        }
+        let directory = self.recovery_dir();
+        let mut saved = false;
+        if self.buffer.modified() && !self.recovered_ids.contains(&self.buffer.id()) {
+            if let Some(path) = self.buffer.path().map(PathBuf::from) {
+                if self.active_stamp == stamp(&path) {
+                    self.backup_once(&path);
+                    if self.buffer.save(&path).is_ok() {
+                        self.buffer.set_modified(false);
+                        self.history.mark_saved();
+                        self.active_stamp = stamp(&path);
+                        recovery::remove_path(&directory, &path);
+                        saved = true;
+                    }
+                }
+            }
+        }
+        for document in &mut self.buffers {
+            if !document.buffer.modified() || self.recovered_ids.contains(&document.buffer.id()) {
+                continue;
+            }
+            let Some(path) = document.buffer.path().map(PathBuf::from) else {
+                continue;
+            };
+            if document.stamp != stamp(&path) {
+                continue;
+            }
+            if self.backed_up.insert(path.clone()) {
+                let _ = save::backup(&path);
+            }
+            if document.buffer.save(&path).is_ok() {
+                document.buffer.set_modified(false);
+                document.history.mark_saved();
+                document.stamp = stamp(&path);
+                recovery::remove_path(&directory, &path);
+                saved = true;
+            }
+        }
+        if saved {
+            self.set_message("Autosaved");
+            self.dirty = true;
+        }
+    }
+
+    fn backup_once(&mut self, path: &Path) {
+        if self.backed_up.insert(path.to_path_buf()) {
+            let _ = save::backup(path);
+        }
+    }
+
+    fn remove_snapshot_for(&self, name: &str, path: Option<&Path>) {
+        let directory = self.recovery_dir();
+        if let Some(path) = path {
+            recovery::remove_path(&directory, path);
+        } else {
+            let snapshot =
+                Snapshot::current(None, name.to_string(), String::new(), (0, 0), 0, None, true);
+            recovery::remove(&directory, &snapshot);
+        }
+    }
+
+    fn remove_snapshot_active(&self) {
+        self.remove_snapshot_for(&self.buffer.display_name(), self.buffer.path());
+    }
+
+    fn discard_all_recovery(&self) {
+        recovery::remove_all(&self.recovery_dir());
+    }
+
+    fn check_recovery(&mut self) {
+        if self.recovery_checked {
+            return;
+        }
+        self.recovery_checked = true;
+        recovery::cleanup(7 * 24 * 60 * 60);
+        if !self.config.editor.recovery {
+            return;
+        }
+        let directory = self.recovery_dir();
+        let mut entries = Vec::new();
+        for snapshot in recovery::list(&directory) {
+            if !snapshot.modified {
+                recovery::remove(&directory, &snapshot);
+                continue;
+            }
+            let stale = snapshot.path.as_ref().is_some_and(|path| {
+                std::fs::read(path).is_ok_and(|bytes| save::hash_bytes(&bytes) == snapshot.hash)
+            });
+            if stale {
+                recovery::remove(&directory, &snapshot);
+            } else {
+                entries.push(snapshot);
+            }
+        }
+        if !entries.is_empty() {
+            self.setup = None;
+            self.overlay = Some(Overlay::Recovery(RecoveryState {
+                entries,
+                selected: 0,
+            }));
+            self.dirty = true;
+        }
+    }
+
+    fn recover_snapshot(&mut self, snapshot: &Snapshot) {
+        let mut buffer = Buffer::from_text(&snapshot.text);
+        buffer.set_modified(true);
+        buffer.set_path(snapshot.path.clone());
+        if snapshot.path.is_none() {
+            buffer.set_name(Some(snapshot.name.clone()));
+        }
+        let active_empty = self.buffer.path().is_none()
+            && self.buffer.text().is_empty()
+            && !self.buffer.modified();
+        if !active_empty {
+            let previous = self.stash_active();
+            self.buffers.push(previous);
+        }
+        self.buffer = buffer;
+        self.cursor = Cursor {
+            line: snapshot.cursor_line,
+            col: snapshot.cursor_col,
+        };
+        self.scroll = snapshot.scroll;
+        self.anchor = match (snapshot.anchor_line, snapshot.anchor_col) {
+            (Some(line), Some(col)) => Some(Cursor { line, col }),
+            _ => None,
+        };
+        self.goal = None;
+        self.history = History::new();
+        self.active_stamp = snapshot.path.as_deref().and_then(stamp);
+        self.recovered_ids.insert(self.buffer.id());
+        self.rebuild_wrap();
+        self.ensure_visible();
+        self.prepare();
+        self.dirty = true;
+    }
+
+    fn recover_all(&mut self, entries: &[Snapshot]) {
+        for snapshot in entries {
+            self.recover_snapshot(snapshot);
+        }
+        self.set_message("Recovered unsaved work");
     }
 
     fn open_file_dialog(&mut self, mode: FileMode) {
@@ -4385,6 +4708,8 @@ impl App {
 
     /// Write the active buffer to `path` and adopt it as the buffer's file.
     fn save_buffer_to(&mut self, path: &Path) {
+        let old_path = self.buffer.path().map(PathBuf::from);
+        let old_name = self.buffer.display_name();
         if path.is_dir() {
             self.set_message(format!("{} is a directory", path.display()));
             return;
@@ -4395,6 +4720,7 @@ impl App {
                 return;
             }
         }
+        self.backup_once(path);
         if let Err(error) = self.buffer.save(path) {
             self.set_message(format!("Cannot save {}: {error}", path.display()));
             return;
@@ -4414,39 +4740,19 @@ impl App {
         if path.extension().is_some_and(|extension| extension == "tex") {
             self.schedule_build();
         }
+        self.remove_snapshot_for(&old_name, old_path.as_deref());
+        self.remove_snapshot_for(&self.buffer.display_name(), Some(path));
+        self.recovered_ids.remove(&self.buffer.id());
         self.set_message(format!("Saved {}", path.display()));
         self.dirty = true;
         self.close_active_for_save();
     }
 
     fn save(&mut self) {
-        if self.buffer.path().is_none() {
+        if let Some(path) = self.buffer.path().map(PathBuf::from) {
+            self.save_buffer_to(&path);
+        } else {
             self.open_file_dialog(FileMode::SaveAs);
-            return;
-        }
-        match self.buffer.save_in_place() {
-            Ok(()) => {
-                self.history.mark_saved();
-                self.buffer.set_modified(false);
-                if let Some(path) = self.buffer.path() {
-                    self.active_stamp = stamp(path);
-                }
-                self.workspace.refresh();
-                self.rebuild_outline();
-                self.project_due = Some(Instant::now() + Duration::from_millis(250));
-                self.save_session();
-                self.request_git_status();
-                self.request_gutter();
-                if self
-                    .workspace
-                    .root_file()
-                    .is_some_and(|root| self.buffer.path().is_some_and(|path| path != root))
-                {
-                    self.schedule_build();
-                }
-                self.set_message("Saved");
-            }
-            Err(error) => self.set_message(format!("Cannot save: {error}")),
         }
     }
 
@@ -4482,6 +4788,7 @@ impl App {
                 self.rebuild_wrap();
                 self.ensure_visible();
                 self.schedule_build();
+                self.schedule_failure_safety();
                 self.completion_dismissed = None;
                 self.refresh_completion();
                 self.set_message("Undo");
@@ -4500,6 +4807,7 @@ impl App {
                 self.rebuild_wrap();
                 self.ensure_visible();
                 self.schedule_build();
+                self.schedule_failure_safety();
                 self.completion_dismissed = None;
                 self.refresh_completion();
                 self.set_message("Redo");
@@ -4998,6 +5306,18 @@ fn session_key(target: &std::path::Path) -> PathBuf {
         .or_else(|| target.is_dir().then(|| target.to_path_buf()))
         .or_else(|| target.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn snapshot_of(buffer: &Buffer, cursor: Cursor, scroll: usize, anchor: Option<Cursor>) -> Snapshot {
+    Snapshot::current(
+        buffer.path(),
+        buffer.display_name(),
+        buffer.text(),
+        (cursor.line, cursor.col),
+        scroll,
+        anchor.map(|anchor| (anchor.line, anchor.col)),
+        buffer.modified(),
+    )
 }
 
 /// Project issues enter Problems as ordinary entries, carrying their file.
@@ -6579,5 +6899,55 @@ mod tests {
         app.handle_key(ctrl('q'));
         app.handle_key(key(KeyCode::Char('d')));
         assert!(!app.running);
+    }
+    #[test]
+    fn auto_save_writes_a_path_backed_buffer() {
+        let dir = std::env::temp_dir().join(format!("mut-autosave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "old").unwrap();
+        let mut app = app();
+        app.workspace = crate::fs::workspace::Workspace::discover(&dir);
+        app.buffer = Buffer::from_text("new");
+        app.buffer.set_path(Some(path.clone()));
+        app.buffer.set_modified(true);
+        app.active_stamp = stamp(&path);
+        app.config.editor.recovery = false;
+        app.auto_save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert!(!app.buffer.modified());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_crash_snapshot_is_offered_at_startup() {
+        let dir = std::env::temp_dir().join(format!("mut-recovery-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("paper.tex");
+        std::fs::write(&path, "disk").unwrap();
+        let mut app = app();
+        app.workspace = crate::fs::workspace::Workspace::discover(&dir);
+        let snapshot = Snapshot::current(
+            Some(&path),
+            "paper.tex".into(),
+            "recovered text".into(),
+            (0, 3),
+            0,
+            None,
+            true,
+        );
+        let store = recovery::session_dir(&dir);
+        recovery::write(&store, &snapshot).unwrap();
+        app.recovery_checked = false;
+        app.check_recovery();
+        assert!(matches!(app.overlay(), Some(Overlay::Recovery(_))));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.buffer.text(), "recovered text");
+        assert_eq!(app.buffer.path(), Some(path.as_path()));
+        assert!(app.buffer.modified());
+        let _ = recovery::list(&store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

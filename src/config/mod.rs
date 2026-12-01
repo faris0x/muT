@@ -20,6 +20,9 @@ tab_width = 4
 scrolloff = 4
 suggestions = true
 ghost_text = true
+auto_save = true
+auto_save_ms = 1500
+recovery = true
 
 [build]
 auto = true
@@ -47,6 +50,7 @@ pub struct ThemeConfig {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct EditorConfig {
     pub tab_width: usize,
     pub scrolloff: usize,
@@ -54,6 +58,12 @@ pub struct EditorConfig {
     pub suggestions: bool,
     /// Show the dim suffix after the cursor.
     pub ghost_text: bool,
+    /// Save path-backed buffers after a pause.
+    pub auto_save: bool,
+    /// Quiet time before an automatic save, in milliseconds.
+    pub auto_save_ms: u64,
+    /// Write crash snapshots to the cache.
+    pub recovery: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -89,6 +99,9 @@ impl Default for EditorConfig {
             scrolloff: 4,
             suggestions: true,
             ghost_text: true,
+            auto_save: true,
+            auto_save_ms: 1500,
+            recovery: true,
         }
     }
 }
@@ -118,6 +131,7 @@ impl Config {
     fn sanitized(mut self) -> Self {
         self.editor.tab_width = self.editor.tab_width.clamp(1, 16);
         self.editor.scrolloff = self.editor.scrolloff.min(20);
+        self.editor.auto_save_ms = self.editor.auto_save_ms.clamp(500, 30_000);
         self.build.delay_ms = self.build.delay_ms.clamp(50, 5000);
         if !crate::ui::theme::exists(&self.theme.name) {
             tracing::warn!(theme = %self.theme.name, "unknown theme, using frost");
@@ -153,6 +167,8 @@ mod tests {
         assert_eq!(config.editor.tab_width, 4);
         assert!(config.editor.suggestions);
         assert!(config.editor.ghost_text);
+        assert!(config.editor.auto_save);
+        assert!(config.editor.recovery);
         assert!(config.keys.is_empty());
     }
 

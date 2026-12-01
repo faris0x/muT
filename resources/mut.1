@@ -48,7 +48,10 @@ to edit again.
 Esc in the editor opens Settings. The About tab shows the version, credit and
 licence; Editor, Build and Appearance change live values; Keys rebinds a
 command by pressing Enter and then a chord. The Editor tab also turns the
-completion popup and the inline ghost text on or off. Settings are written to the user
+completion popup, inline ghost text, auto-save, the auto-save delay and crash
+recovery on or off. Saves are atomic and the first save of a path in a session
+keeps a backup in the cache. Modified buffers leave crash snapshots, offered
+by a recovery card at the next start. Settings are written to the user
 config only, never to a project file.
 
 .SH OPTIONS
@@ -160,6 +163,9 @@ tab_width = 4
 scrolloff = 4
 suggestions = true
 ghost_text = true
+auto_save = true
+auto_save_ms = 1500
+recovery = true
 .IP
 [build]
 auto = true

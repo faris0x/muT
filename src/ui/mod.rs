@@ -16,6 +16,7 @@ pub mod inspector;
 pub mod license;
 pub mod logo;
 pub mod palette;
+pub mod recovery;
 pub mod reset;
 pub mod settings;
 pub mod setup;
@@ -103,6 +104,7 @@ pub fn render(app: &App, frame: &mut Frame) {
             Overlay::Confirm(state) => confirm::render(app, frame, area, state),
             Overlay::Buffers(state) => buffers::render(app, frame, area, state),
             Overlay::Dirty(state) => dirty::render(app, frame, area, state),
+            Overlay::Recovery(state) => recovery::render(app, frame, area, state),
         }
     }
 

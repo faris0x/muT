@@ -5,5 +5,7 @@
 //! Implemented in phase 6.
 
 pub mod fileops;
+pub mod recovery;
+pub mod save;
 pub mod session;
 pub mod workspace;

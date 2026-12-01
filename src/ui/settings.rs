@@ -267,6 +267,29 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
                     "off".to_string()
                 },
             ),
+            row(
+                4,
+                "Auto-save",
+                if app.config.editor.auto_save {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+            ),
+            row(
+                5,
+                "Crash recovery",
+                if app.config.editor.recovery {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+            ),
+            row(
+                6,
+                "Auto-save delay",
+                format!("{} ms", app.config.editor.auto_save_ms),
+            ),
             Line::from(""),
             Line::from(Span::styled(
                 "  Changes apply at once and save to the user config.",
