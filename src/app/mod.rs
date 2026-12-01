@@ -128,6 +128,7 @@ pub struct DirtyState {
 pub enum ConfirmAction {
     Overwrite(PathBuf),
     Delete(PathBuf),
+    Rename { from: PathBuf, to: PathBuf },
 }
 
 #[derive(Debug, Clone)]
@@ -3413,7 +3414,7 @@ impl App {
                 FileMode::NewFolder => self.create_folder(&path),
                 FileMode::Rename => {
                     if let Some(source) = dialog.source {
-                        self.rename_path(&source, &path);
+                        self.request_rename(&source, &path);
                     }
                 }
             }
@@ -3422,6 +3423,7 @@ impl App {
             match action {
                 ConfirmAction::Overwrite(path) => self.save_buffer_to(&path),
                 ConfirmAction::Delete(path) => self.delete_path(&path),
+                ConfirmAction::Rename { from, to } => self.confirm_rename(&from, &to),
             }
         }
         if refresh {
@@ -4838,7 +4840,94 @@ impl App {
         }
     }
 
-    fn rename_path(&mut self, from: &Path, to: &Path) {
+    fn rename_root(&self) -> PathBuf {
+        self.project.as_ref().map_or_else(
+            || self.workspace.root().to_path_buf(),
+            |project| project.root.clone(),
+        )
+    }
+
+    fn request_rename(&mut self, from: &Path, to: &Path) {
+        if from == to {
+            return;
+        }
+        if to.exists() {
+            self.set_message(format!("{} already exists", to.display()));
+            return;
+        }
+        let root = self.rename_root();
+        let plan = if root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            crate::project::refs::plan(&root, from, to)
+        };
+        if let Some(name) = self.rename_conflict(&plan) {
+            self.set_message(format!("Save {name} before renaming"));
+            return;
+        }
+        if plan.is_empty() {
+            self.rename_path(from, to, &plan);
+            return;
+        }
+        let count = plan.len();
+        let mut detail = format!(
+            "Update references in {count} file{}.",
+            if count == 1 { "" } else { "s" }
+        );
+        if from.starts_with(&root) && self.is_entrypoint(from) {
+            detail.push_str(" This file is a project entrypoint; edit mutproject.toml if needed.");
+        }
+        self.overlay = Some(Overlay::Confirm(ConfirmState {
+            subject: format!("Rename {}?", from.display()),
+            detail,
+            action: ConfirmAction::Rename {
+                from: from.to_path_buf(),
+                to: to.to_path_buf(),
+            },
+            return_to: None,
+        }));
+        self.dirty = true;
+    }
+
+    fn confirm_rename(&mut self, from: &Path, to: &Path) {
+        let root = self.rename_root();
+        let plan = if root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            crate::project::refs::plan(&root, from, to)
+        };
+        if let Some(name) = self.rename_conflict(&plan) {
+            self.set_message(format!("Save {name} before renaming"));
+            return;
+        }
+        self.rename_path(from, to, &plan);
+    }
+
+    fn rename_conflict(&self, plan: &[crate::project::refs::Rewritten]) -> Option<String> {
+        let open = |path: &Path, buffer: &Buffer| {
+            (buffer.modified() && path == buffer.path().unwrap_or(Path::new("")))
+                .then(|| buffer.display_name())
+        };
+        for rewritten in plan {
+            if let Some(name) = open(&rewritten.path, &self.buffer) {
+                return Some(name);
+            }
+            for document in &self.buffers {
+                if let Some(name) = open(&rewritten.path, &document.buffer) {
+                    return Some(name);
+                }
+            }
+        }
+        None
+    }
+
+    fn is_entrypoint(&self, path: &Path) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.has_entrypoint(path))
+    }
+
+    fn rename_path(&mut self, from: &Path, to: &Path, plan: &[crate::project::refs::Rewritten]) {
         if from == to {
             return;
         }
@@ -4864,6 +4953,15 @@ impl App {
                 }
             }
         }
+        let mut failed = 0usize;
+        for rewritten in plan {
+            let target =
+                repath(&rewritten.path, from, to).unwrap_or_else(|| rewritten.path.clone());
+            match save::atomic_write(&target, rewritten.after.as_bytes()) {
+                Ok(()) => self.reload_rewritten(&target),
+                Err(_) => failed += 1,
+            }
+        }
         recovery::remove_tree(&self.recovery_dir(), from);
         save::remove_backups(from);
         self.workspace.refresh();
@@ -4873,9 +4971,40 @@ impl App {
         self.request_git_status();
         self.request_gutter();
         self.schedule_failure_safety();
-        self.set_message(format!("Renamed to {}", to.display()));
+        if failed > 0 {
+            self.set_message(format!(
+                "Renamed, but {failed} reference file{} could not be updated",
+                if failed == 1 { "" } else { "s" }
+            ));
+        } else {
+            self.set_message(format!("Renamed to {}", to.display()));
+        }
     }
 
+    fn reload_rewritten(&mut self, path: &Path) {
+        if self.buffer.path() == Some(path) && !self.buffer.modified() {
+            if let Ok(buffer) = Buffer::load(path) {
+                self.buffer = buffer;
+                self.history = History::new();
+                clamp_cursor(&self.buffer, &mut self.cursor);
+                self.active_stamp = stamp(path);
+                self.rebuild_wrap();
+                self.ensure_visible();
+            }
+            return;
+        }
+        for document in &mut self.buffers {
+            if document.buffer.path() == Some(path) && !document.buffer.modified() {
+                if let Ok(buffer) = Buffer::load(path) {
+                    document.buffer = buffer;
+                    document.history = History::new();
+                    clamp_cursor(&document.buffer, &mut document.cursor);
+                    document.stamp = stamp(path);
+                }
+                return;
+            }
+        }
+    }
     fn delete_path(&mut self, path: &Path) {
         let result = if path.is_dir() {
             std::fs::remove_dir_all(path)
@@ -7240,6 +7369,57 @@ mod tests {
         let mut app = app();
         app.duplicate_path(&path);
         assert!(dir.join("paper copy.tex").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn rename_rewrites_project_references() {
+        let dir = std::env::temp_dir().join(format!("mut-ref-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sections")).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(
+            &main,
+            "\\documentclass{article}\n\\begin{document}\n\\input{sections/old}\n\\end{document}\n",
+        )
+        .unwrap();
+        let old = dir.join("sections/old.tex");
+        std::fs::write(&old, "old\n").unwrap();
+        let mut app = app();
+        app.workspace = crate::fs::workspace::Workspace::discover(&dir);
+        let mut dialog = FileDialogState::for_rename(&old);
+        dialog.input = "new.tex".to_string();
+        app.overlay = Some(Overlay::FileDialog(dialog));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(app.overlay(), Some(Overlay::Confirm(_))));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!old.exists());
+        assert!(dir.join("sections/new.tex").is_file());
+        let text = std::fs::read_to_string(&main).unwrap();
+        assert!(text.contains("\\input{sections/new}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_stops_when_a_reference_file_is_dirty() {
+        let dir = std::env::temp_dir().join(format!("mut-ref-dirty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sections")).unwrap();
+        let main = dir.join("main.tex");
+        std::fs::write(&main, "\\documentclass{article}\n\\input{sections/old}\n").unwrap();
+        let old = dir.join("sections/old.tex");
+        std::fs::write(&old, "old\n").unwrap();
+        let mut app = app();
+        app.workspace = crate::fs::workspace::Workspace::discover(&dir);
+        app.buffer = Buffer::load(&main).unwrap();
+        app.buffer.set_modified(true);
+        let mut dialog = FileDialogState::for_rename(&old);
+        dialog.input = "new.tex".to_string();
+        app.overlay = Some(Overlay::FileDialog(dialog));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(old.exists());
+        assert!(app
+            .message()
+            .is_some_and(|message| message.contains("Save")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

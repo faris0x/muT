@@ -8,6 +8,7 @@ pub mod check;
 pub mod layout;
 pub mod manifest;
 pub mod paths;
+pub mod refs;
 pub mod scaffold;
 pub mod texscan;
 

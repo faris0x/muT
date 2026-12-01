@@ -48,6 +48,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &ConfirmState) {
     let action = match state.action {
         ConfirmAction::Overwrite(_) => "Enter overwrite   Esc cancel",
         ConfirmAction::Delete(_) => "Enter delete   Esc cancel",
+        ConfirmAction::Rename { .. } => "Enter rename   Esc cancel",
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(

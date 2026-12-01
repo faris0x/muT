@@ -108,7 +108,9 @@ Arabic with `fontspec` and Amiri from Shelf. Opening a `.tex` file discovers its
 root, so an included section opens inside the paper that includes it. The Files tab shows
 the workspace tree; `r` makes a selected document the root and `f` filters the
 tree. `n` creates a file, `N` creates a folder, `F2` renames, `Delete` removes
-with confirmation and `d` duplicates a file beside the original. The Outline tab lists sections, floats, equations and labels, and Enter
+with confirmation and `d` duplicates a file beside the original. Renaming a
+file or folder offers to update `\input`, `\include`, `\includegraphics`,
+`\bibliography` and the other path commands across the project. The Outline tab lists sections, floats, equations and labels, and Enter
 jumps to the source. Open files, cursors and expanded directories are restored
 on the next start. Unsaved edits in an included section reach the next build
 without saving; files changed on disk are reread, and a clean buffer reloads
