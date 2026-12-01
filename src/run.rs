@@ -96,6 +96,7 @@ pub fn build(entrypoint: Option<String>) -> Result<(), String> {
         text,
         files: Vec::new(),
         shell_escape: manifest.shell_escape,
+        engine: manifest.engine,
     });
 
     for problem in &report.problems {

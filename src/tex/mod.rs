@@ -82,6 +82,30 @@ pub enum TexSource {
     TexLive,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TexEngine {
+    #[default]
+    PdfLatex,
+    XeLatex,
+}
+
+impl TexEngine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PdfLatex => "pdflatex",
+            Self::XeLatex => "xelatex",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "pdflatex" | "pdftex" => Some(Self::PdfLatex),
+            "xelatex" | "xetex" => Some(Self::XeLatex),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BuildRequest {
     pub path: PathBuf,
@@ -92,6 +116,8 @@ pub struct BuildRequest {
     /// Allow `\write18` to run commands. Projects opt in through
     /// `[build] shell_escape`; minted needs it.
     pub shell_escape: bool,
+    /// The typesetting engine declared by the project.
+    pub engine: TexEngine,
 }
 
 /// The engine. One backend lives for the process, so the session keeps its

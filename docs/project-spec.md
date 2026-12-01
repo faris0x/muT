@@ -26,6 +26,7 @@ default = "main.tex"
 
 [build]
 shell_escape = false
+engine = "pdflatex"
 ```
 
 - `schema` is the integer `1`. Unknown keys are errors.
@@ -37,8 +38,11 @@ shell_escape = false
 - No other `.tex` file may sit in the root.
 - `[build].shell_escape` defaults to `false`. Setting it to `true` lets
   `\write18` run commands from the document, which `minted` needs. Those
-  commands run as child processes and their tools must be on `PATH`. Engine
-  selection is not expressible in schema 1: the embedded engine is pdfTeX.
+  commands run as child processes and their tools must be on `PATH`.
+- `[build].engine` is `pdflatex` by default or `xelatex`. XeLaTeX is needed
+  for `fontspec`, system fonts and Arabic typesetting. With the Shelf file
+  source it uses the release font index. The `texlive` file source does not
+  yet provide XeLaTeX fonts; use Shelf for XeLaTeX projects.
 
 ## Layout
 

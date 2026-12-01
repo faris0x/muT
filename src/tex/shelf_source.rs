@@ -12,12 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use phitex_live::dvipdf::{DpxFinder, Format as DpxFormat};
 use phitex_live::host::Host;
 use phitex_live::session::Job;
 use phitex_shelf::{Fetch, Files, Index, PackSource, SCHEMAS, TL};
-use phitex_tex::{Finder, ToolFinder, ToolSearch};
+use phitex_tex::{Finder, FontIndex, ToolFinder, ToolSearch};
 
 const RELEASE: &str = "tl2026.9";
+/// The release's font index (Shelf's build keeps it beside its packs).
+const FONT_INDEX: &str = "fonts/misc/partex/fontindex.pxfi";
 const HOSTS: [&str; 2] = [
     "https://v1.shelf.phitex.org/tl2026/",
     "https://shelf-phitex-v1.pages.dev/tl2026/",
@@ -141,6 +144,79 @@ impl Host for ShelfMachine {
 
     fn shell_hook(&self, job: &Job) -> Option<Arc<dyn phitex_tex::ShellHook>> {
         super::embedded::process_shell_hook(job)
+    }
+
+    fn dpx_finder(&self) -> Option<Arc<DpxFinder>> {
+        let find_files = self.files.clone();
+        let read_files = self.files.clone();
+        let document = self.document_dir.clone();
+        Some(Arc::new(DpxFinder::new(
+            Box::new(move |name, format, _prog| {
+                let name = String::from_utf8_lossy(name).into_owned();
+                if let Some(path) = project_file(&document, &name) {
+                    return Some(path.to_string_lossy().into_owned().into_bytes());
+                }
+                let suffix = dpx_suffix(format);
+                let name = if suffix.is_empty() || name.contains('.') {
+                    name
+                } else {
+                    format!("{name}{suffix}")
+                };
+                find_files
+                    .find_in(&name, dpx_format(format))
+                    .map(|(path, _)| path.into_bytes())
+            }),
+            Box::new(move |path| {
+                let path = String::from_utf8_lossy(path).into_owned();
+                match read_files.read(&path) {
+                    Some(bytes) => Some(Arc::from(bytes.as_slice())),
+                    None if path.starts_with(TL) => read_files
+                        .find(&path)
+                        .map(|(_, bytes)| Arc::from(bytes.as_slice())),
+                    None => std::fs::read(&path).ok().map(Arc::from),
+                }
+            }),
+        )))
+    }
+
+    fn xetex(&self) -> Option<phitex_tex::XeTeX> {
+        let index = font_index(&self.files)?;
+        let read_files = self.files.clone();
+        let find_files = self.files.clone();
+        let document = self.document_dir.clone();
+        let mut xetex = phitex_live::xefonts::xetex_of(
+            Box::new(move |path| match read_files.read(path) {
+                Some(bytes) => Some(Arc::from(bytes.as_slice())),
+                None if path.starts_with(TL) => read_files
+                    .find(path)
+                    .map(|(_, bytes)| Arc::from(bytes.as_slice())),
+                None => std::fs::read(path).ok().map(Arc::from),
+            }),
+            Box::new(move |name, format| {
+                let targets = phitex_live::xefonts::kpse_targets(name, format);
+                if let Some(target) = targets
+                    .iter()
+                    .find(|target| project_file(&document, target).is_some())
+                {
+                    let given = target.starts_with('/')
+                        || target.starts_with("./")
+                        || target.starts_with("../");
+                    return Some(if given {
+                        target.clone()
+                    } else {
+                        format!("./{target}")
+                    });
+                }
+                let kind = phitex_live::xefonts::kpse_kind(format);
+                targets
+                    .iter()
+                    .find_map(|target| find_files.find_in(target, kind))
+                    .map(|(path, _)| path)
+            }),
+            Some(index),
+        );
+        xetex.fonts_note = Some(Arc::from(phitex_live::xefonts::SHELF_FONTS_NOTE));
+        Some(xetex)
     }
 }
 
@@ -295,4 +371,69 @@ fn files(cache: &Path, engine: &str) -> Result<Arc<Files>, String> {
         }
     }));
     Ok(files)
+}
+
+fn font_index(files: &Files) -> Option<FontIndex> {
+    let (_, bytes) = files.find(&format!("{TL}{FONT_INDEX}"))?;
+    let mut index = FontIndex::from_bytes(&bytes)?;
+    for entry in &mut index.entries {
+        if !entry.path.starts_with('/') {
+            entry.path = Arc::from(format!("{TL}{}", entry.path));
+        }
+    }
+    Some(index)
+}
+
+fn project_file(document: &Path, name: &str) -> Option<PathBuf> {
+    let path = Path::new(name);
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        document.join(path)
+    };
+    (std::fs::metadata(&candidate).is_ok_and(|meta| !meta.is_dir())
+        && std::fs::File::open(&candidate).is_ok())
+    .then_some(candidate)
+}
+
+fn dpx_format(format: DpxFormat) -> &'static str {
+    match format {
+        DpxFormat::Fontmap => "map",
+        DpxFormat::Type1 => "type1",
+        DpxFormat::TrueType => "truetype",
+        DpxFormat::OpenType => "opentype",
+        DpxFormat::Enc => "enc",
+        DpxFormat::Tfm => "tfm",
+        DpxFormat::Vf => "vf",
+        DpxFormat::Sfd => "sfd",
+        DpxFormat::Ofm => "ofm",
+        DpxFormat::Ovf => "ovf",
+        DpxFormat::Cmap => "cmap",
+        DpxFormat::Pict => "pict",
+        DpxFormat::Tex => "tex",
+        DpxFormat::ProgramText => "other text files",
+        DpxFormat::ProgramBinary => "other binary files",
+        DpxFormat::Pk => "pk",
+    }
+}
+
+fn dpx_suffix(format: DpxFormat) -> &'static str {
+    match format {
+        DpxFormat::Fontmap => ".map",
+        DpxFormat::Type1 => ".pfb",
+        DpxFormat::TrueType => ".ttf",
+        DpxFormat::OpenType => ".otf",
+        DpxFormat::Enc => ".enc",
+        DpxFormat::Tfm => ".tfm",
+        DpxFormat::Vf => ".vf",
+        DpxFormat::Sfd => ".sfd",
+        DpxFormat::Ofm => ".ofm",
+        DpxFormat::Ovf => ".ovf",
+        DpxFormat::Cmap
+        | DpxFormat::Pict
+        | DpxFormat::Tex
+        | DpxFormat::ProgramText
+        | DpxFormat::ProgramBinary
+        | DpxFormat::Pk => "",
+    }
 }

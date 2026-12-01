@@ -18,7 +18,7 @@ use phitex_live::host::{Host, Key, Sink, Store};
 use phitex_live::session::{Job, Report, Session, Status};
 use phitex_tex::{Finder, ToolFinder, ToolSearch};
 
-use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexSource};
+use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexEngine, TexSource};
 
 const FORMATS: [Format; 8] = [
     Format::Tfm,
@@ -42,6 +42,7 @@ struct Active {
     stem: String,
     out_dir: PathBuf,
     shell_escape: bool,
+    engine: TexEngine,
     session: Session,
 }
 
@@ -77,11 +78,20 @@ impl PhitexBackend {
         let text = &request.text;
         let start = Instant::now();
         let recreate = self.active.as_ref().is_none_or(|active| {
-            active.path.as_path() != path.as_path() || active.shell_escape != request.shell_escape
+            active.path.as_path() != path.as_path()
+                || active.shell_escape != request.shell_escape
+                || active.engine != request.engine
         });
 
         if recreate {
-            match make_active(path, text, &self.cache, self.source, request.shell_escape) {
+            match make_active(
+                path,
+                text,
+                &self.cache,
+                self.source,
+                request.shell_escape,
+                request.engine,
+            ) {
                 Ok(active) => self.active = Some(active),
                 Err(error) => return BuildReport::error(error),
             }
@@ -123,8 +133,15 @@ fn make_active(
     cache: &Path,
     source: TexSource,
     shell_escape: bool,
+    engine_kind: TexEngine,
 ) -> Result<Active, String> {
-    let engine = phitex_live::tex::engine("pdflatex")?;
+    if engine_kind == TexEngine::XeLatex && source == TexSource::TexLive {
+        return Err(
+            "XeLaTeX currently uses the Shelf file source; set files = \"shelf\" in the config"
+                .to_string(),
+        );
+    }
+    let engine = phitex_live::tex::engine(engine_kind.name())?;
     let stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -176,6 +193,7 @@ fn make_active(
         stem,
         out_dir,
         shell_escape,
+        engine: engine_kind,
         session,
     })
 }

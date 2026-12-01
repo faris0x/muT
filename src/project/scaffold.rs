@@ -17,6 +17,7 @@ default = "main.tex"
 
 [build]
 shell_escape = false
+engine = "pdflatex"
 "#;
 
 pub const README: &str = r"# Paper

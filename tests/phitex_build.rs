@@ -20,6 +20,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
         text: text.clone(),
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     eprintln!(
         "first: success={} elapsed={:?}",
@@ -46,6 +47,7 @@ fn embedded_builds_and_rebuilds_incrementally() {
         text: edited,
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     eprintln!(
         "second: success={} elapsed={:?}",
@@ -70,6 +72,7 @@ fn shelf_builds_without_texlive() {
         text: text.clone(),
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     eprintln!(
         "shelf: success={} elapsed={:?} pdf={:?}",
@@ -94,6 +97,7 @@ fn shelf_builds_without_texlive() {
         text: edited,
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     eprintln!(
         "shelf edit: success={} elapsed={:?}",
@@ -115,6 +119,7 @@ fn shelf_reports_the_error_line() {
         text,
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     eprintln!(
         "shelf error: success={} problems={:?}",
@@ -146,6 +151,7 @@ fn builds_an_unsaved_included_buffer() {
         text: text.clone(),
         files: Vec::new(),
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     assert!(first.success, "the first build failed");
     let before = std::fs::read(first.pdf.expect("a PDF")).expect("the PDF");
@@ -159,8 +165,32 @@ fn builds_an_unsaved_included_buffer() {
         text,
         files: vec![(intro, edited)],
         shell_escape: false,
+        engine: r#mut::tex::TexEngine::PdfLatex,
     });
     assert!(second.success, "the unsaved edit failed");
     let after = std::fs::read(second.pdf.expect("a PDF")).expect("the PDF");
     assert_ne!(before, after, "the unsaved section did not reach the PDF");
+}
+
+#[test]
+#[ignore = "needs network on the first run; builds Arabic with Shelf"]
+fn xelatex_builds_the_arabic_fixture() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/arabic/arabic.tex");
+    let text = std::fs::read_to_string(&path).expect("the fixture");
+    let cache = r#mut::config::paths::cache_dir().join("phitex-arabic-test");
+    let mut backend = PhitexBackend::with_cache_and_source(cache, TexSource::Shelf);
+    let report = backend.build(&BuildRequest {
+        path,
+        text,
+        files: Vec::new(),
+        shell_escape: false,
+        engine: r#mut::tex::TexEngine::XeLatex,
+    });
+    assert!(report.success, "Arabic build failed: {:?}", report.problems);
+    let pdf = report.pdf.expect("a PDF");
+    let bytes = std::fs::read(&pdf).expect("the PDF bytes");
+    assert!(bytes.starts_with(b"%PDF"));
+    let rendered = r#mut::pdf::render_page_at_width(std::sync::Arc::new(bytes), 0, 400, false)
+        .expect("a rendered page");
+    assert!(!rendered.png.is_empty());
 }

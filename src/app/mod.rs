@@ -1704,11 +1704,18 @@ impl App {
             .project
             .as_ref()
             .is_some_and(|project| project.manifest.shell_escape);
+        let engine = self
+            .project
+            .as_ref()
+            .map_or(crate::tex::TexEngine::PdfLatex, |project| {
+                project.manifest.engine
+            });
         let request = BuildRequest {
             path,
             text,
             files,
             shell_escape,
+            engine,
         };
         if tx.send(request).is_err() {
             self.build_tx = None;

@@ -82,6 +82,7 @@ fn render(accent: [u8; 3]) -> Option<Logo> {
         text: source,
         files: Vec::new(),
         shell_escape: false,
+        engine: crate::tex::TexEngine::PdfLatex,
     });
     if !report.success {
         tracing::warn!("logo typesetting failed");

@@ -266,9 +266,15 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
                 },
             ),
             row(1, "Delay", format!("{} ms", app.config.build.delay_ms)),
+            Line::from(format!(
+                "    Engine: {}  (from mutproject.toml)",
+                app.project
+                    .as_ref()
+                    .map_or("pdflatex", |project| project.manifest.engine.name())
+            )),
             Line::from(""),
             Line::from(Span::styled(
-                "  Shell escape and entrypoints live in mutproject.toml.",
+                "  Shell escape, engine and entrypoints live in mutproject.toml.",
                 Style::default().fg(theme.dim).bg(theme.bg),
             )),
             Line::from(Span::styled(

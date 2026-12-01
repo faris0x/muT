@@ -7,6 +7,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::tex::TexEngine;
+
 pub const FILE_NAME: &str = "mutproject.toml";
 pub const SUPPORTED_SCHEMA: u32 = 1;
 
@@ -16,6 +18,7 @@ pub struct ProjectManifest {
     pub entrypoints: Vec<String>,
     pub default: String,
     pub shell_escape: bool,
+    pub engine: TexEngine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +29,7 @@ pub enum ManifestError {
     Schema(u32),
     Entrypoints,
     Default,
+    Engine(String),
 }
 
 impl ManifestError {
@@ -34,6 +38,7 @@ impl ManifestError {
             Self::Missing | Self::Read(_) | Self::Parse(_) | Self::Schema(_) => "root.manifest",
             Self::Entrypoints => "entrypoint.list",
             Self::Default => "entrypoint.default",
+            Self::Engine(_) => "build.engine",
         }
     }
 
@@ -49,6 +54,9 @@ impl ManifestError {
                 "entrypoints must be a non-empty list of unique root .tex file names".to_string()
             }
             Self::Default => "default must name one of the entrypoints".to_string(),
+            Self::Engine(engine) => {
+                format!("engine `{engine}` is not supported, use `pdflatex` or `xelatex`")
+            }
         }
     }
 }
@@ -74,6 +82,8 @@ struct RawProject {
 struct RawBuild {
     #[serde(default)]
     shell_escape: bool,
+    #[serde(default)]
+    engine: Option<String>,
 }
 
 /// Parse and validate the manifest text.
@@ -92,11 +102,24 @@ pub fn parse(text: &str) -> Result<ProjectManifest, ManifestError> {
     if !entrypoints.iter().any(|name| name == &raw.project.default) {
         return Err(ManifestError::Default);
     }
+    let (shell_escape, engine) = match raw.build {
+        Some(build) => {
+            let engine = match build.engine.as_deref() {
+                Some(name) => {
+                    TexEngine::parse(name).ok_or_else(|| ManifestError::Engine(name.to_string()))?
+                }
+                None => TexEngine::PdfLatex,
+            };
+            (build.shell_escape, engine)
+        }
+        None => (false, TexEngine::PdfLatex),
+    };
     Ok(ProjectManifest {
         schema: raw.schema,
         entrypoints,
         default: raw.project.default,
-        shell_escape: raw.build.is_some_and(|build| build.shell_escape),
+        shell_escape,
+        engine,
     })
 }
 
@@ -151,6 +174,19 @@ shell_escape = false
         assert_eq!(manifest.default, "main.tex");
         assert_eq!(manifest.entrypoints.len(), 2);
         assert!(!manifest.shell_escape);
+        assert_eq!(manifest.engine, TexEngine::PdfLatex);
+    }
+
+    #[test]
+    fn parses_the_xelatex_engine() {
+        let text = "schema = 1\n[project]\nentrypoints = [\"main.tex\"]\ndefault = \"main.tex\"\n[build]\nengine = \"xelatex\"\n";
+        assert_eq!(parse(text).unwrap().engine, TexEngine::XeLatex);
+    }
+
+    #[test]
+    fn rejects_an_unknown_engine() {
+        let text = "schema = 1\n[project]\nentrypoints = [\"main.tex\"]\ndefault = \"main.tex\"\n[build]\nengine = \"lualatex\"\n";
+        assert!(matches!(parse(text), Err(ManifestError::Engine(_))));
     }
 
     #[test]

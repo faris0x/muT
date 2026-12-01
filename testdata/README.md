@@ -22,13 +22,15 @@ and Log panes always have something to show.
 
 ## arabic/
 
-`arabic.tex` uses fontspec and XeTeX's built-in RTL primitives, so it needs
-XeLaTeX and an Arabic font. It avoids the bidi package so it builds on a
-minimal TeX Live. It exists for the bidi and shaping work in phase 9.
+`arabic.tex` uses fontspec and XeTeX's built-in RTL primitives. The directory
+is a μT project with `engine = "xelatex"` and Amiri, which comes from Shelf, so
+no TeX installation is needed.
 
 ```bash
 cd arabic
-xelatex arabic.tex
+mut build
 ```
+
+It exists for the XeLaTeX engine tests and the editor's bidi work.
 
 Build output is ignored by git.

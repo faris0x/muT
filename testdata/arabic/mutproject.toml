@@ -1,0 +1,9 @@
+schema = 1
+
+[project]
+entrypoints = ["arabic.tex"]
+default = "arabic.tex"
+
+[build]
+shell_escape = false
+engine = "xelatex"
