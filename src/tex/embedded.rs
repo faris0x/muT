@@ -16,6 +16,11 @@ use phitex_live::session::{Job, Report, Session, Status};
 
 use super::{BuildReport, BuildRequest, Problem, Severity, TexBackend, TexEngine};
 
+/// Bumped when the engine's on-disk records change shape or meaning. The app
+/// version is part of the key as well, so an upgrade cannot reuse glyph or
+/// format records from an older engine.
+const CACHE_SCHEMA: &str = "phitex-cache-2";
+
 pub struct PhitexBackend {
     cache: PathBuf,
     active: Option<Active>,
@@ -42,6 +47,7 @@ impl PhitexBackend {
     }
 
     pub fn with_cache(cache: PathBuf) -> Self {
+        prepare_cache(&cache);
         Self {
             cache,
             active: None,
@@ -99,6 +105,18 @@ impl TexBackend for PhitexBackend {
     fn build(&mut self, request: &BuildRequest) -> BuildReport {
         self.report(request)
     }
+}
+
+fn prepare_cache(cache: &Path) {
+    let marker = cache.join(".cache-version");
+    let wanted = format!("{}:{CACHE_SCHEMA}", env!("CARGO_PKG_VERSION"));
+    if std::fs::read_to_string(&marker).is_ok_and(|current| current.trim() == wanted) {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(cache.join("out"));
+    let _ = std::fs::remove_dir_all(cache.join("store"));
+    let _ = std::fs::create_dir_all(cache);
+    let _ = std::fs::write(&marker, wanted);
 }
 
 fn make_active(
@@ -554,5 +572,25 @@ fn write_atomic(path: &Path, bytes: &[u8]) {
     let temp = path.with_extension("tmp");
     if std::fs::write(&temp, bytes).is_ok() {
         let _ = std::fs::rename(&temp, path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_cache_is_cleared() {
+        let dir = std::env::temp_dir().join(format!("mut-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::create_dir_all(dir.join("store")).unwrap();
+        std::fs::write(dir.join("out/old.pdf"), b"old").unwrap();
+        std::fs::write(dir.join(".cache-version"), "old").unwrap();
+        prepare_cache(&dir);
+        assert!(!dir.join("out").exists());
+        assert!(!dir.join("store").exists());
+        assert!(dir.join(".cache-version").is_file());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
