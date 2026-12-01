@@ -86,7 +86,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     } else if state.tab == 0 {
         " Tab section   Esc close".to_string()
     } else {
-        " Tab section   ←/→ field   ↑/↓ change   Esc close".to_string()
+        " Tab section   ←/→ field   ↑/↓ or Enter change   Esc close".to_string()
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -216,6 +216,7 @@ pub fn about_logo_rect(app: &App) -> Option<Rect> {
     Some(logo)
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState) {
     let theme = app.theme;
     let base = Style::default().bg(theme.bg);
@@ -247,6 +248,24 @@ fn render_values(app: &App, frame: &mut Frame, area: Rect, state: &SettingsState
                 1,
                 "Scrolloff",
                 format!("{} rows", app.config.editor.scrolloff),
+            ),
+            row(
+                2,
+                "Suggestions",
+                if app.config.editor.suggestions {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+            ),
+            row(
+                3,
+                "Ghost text",
+                if app.config.editor.ghost_text {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
             ),
             Line::from(""),
             Line::from(Span::styled(

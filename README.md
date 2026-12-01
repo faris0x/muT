@@ -47,17 +47,15 @@ card once per session and keeps working either way.
 | `Ctrl+F` | Find |
 | `Ctrl+R` | Replace all |
 | `Ctrl+P` | Command palette |
-| `F1` / `Ctrl+H` | Keybindings |
+| `F1` | Keybindings |
 | `Ctrl+B` | Build the document |
 | `Ctrl+Space` | Toggle the inspector |
 | `Ctrl+1` / `Ctrl+2` | Focus editor / inspector |
 | `Alt+1` / `Alt+2` / `Alt+3` | Inspector: problems / log / preview |
 | `Alt+4` / `Alt+5` | Inspector: files / outline |
 | `Alt+6` | Inspector: git |
-| `F2` / `F3` / `F4` | Inspector: problems / log / preview |
-| `F5` / `F6` / `F7` | Inspector: files / outline / git |
 | `+` / `-` / `0` | Zoom in / out / fit (preview) |
-| `n` / `p` | Next / previous page (preview) |
+| `PgUp` / `PgDn` | Previous / next page (preview) |
 | Arrow keys | Pan (preview, when zoomed) |
 | `i` | Invert the page (preview) |
 | `Shift+Left` / `Shift+Right` | Widen / narrow the right pane (inspector focus) |
@@ -138,13 +136,13 @@ with a transparent background, then an empty line, the version, "Made with <3
 by Faris AlFarhan" with the heart in pastel pink, the licence, and a
 bottom-centred copyright. All four theme accents are typeset in the background
 at startup. Tab switches section, Left and Right pick a field, Up and Down
-change it. Editor handles tab width and scrolloff, Build handles automatic
-builds and the delay, Appearance cycles frost, ember, paper and monochrome
+change it. Editor handles tab width, scrolloff, the completion popup and
+the inline ghost text, Build handles automatic builds and the delay, Appearance cycles frost, ember, paper and monochrome
 live, and Keys lists every command; Enter then a chord fully reassigns it, so
 the old key stops working. Ctrl+Alt+R opens a confirmation card before
 clearing every override. Every change is written to
 `$XDG_CONFIG_HOME/mut/config.toml`, never to a project file, so nothing needs
-committing. The command palette's `Extra: License` opens the licence, `Alt+L`
+committing. The command palette's `License` opens the licence, `Alt+L`
 opens it directly, and `f` expands the full terms. The keybinding card is the
 original left-aligned list, generated from the registry.
 

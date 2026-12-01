@@ -329,3 +329,15 @@ fn completion_popup_marks_the_rich_environment() {
     assert!(text.contains("figure *"));
     assert!(text.contains("with a skeleton"));
 }
+
+#[test]
+fn settings_editor_shows_suggestion_toggles() {
+    let mut app = App::with_size(None, 90, 30);
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Tab));
+    let buffer = render(&app, 90, 30);
+    let text = text(&buffer);
+    assert!(text.contains("Suggestions"));
+    assert!(text.contains("Ghost text"));
+    assert!(text.contains("on"));
+}

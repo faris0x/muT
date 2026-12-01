@@ -18,6 +18,8 @@ name = "frost"
 [editor]
 tab_width = 4
 scrolloff = 4
+suggestions = true
+ghost_text = true
 
 [build]
 auto = true
@@ -52,6 +54,10 @@ pub struct ThemeConfig {
 pub struct EditorConfig {
     pub tab_width: usize,
     pub scrolloff: usize,
+    /// Show the completion popup while typing.
+    pub suggestions: bool,
+    /// Show the dim suffix after the cursor.
+    pub ghost_text: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -100,6 +106,8 @@ impl Default for EditorConfig {
         Self {
             tab_width: 4,
             scrolloff: 4,
+            suggestions: true,
+            ghost_text: true,
         }
     }
 }
@@ -166,6 +174,8 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.theme.name, "frost");
         assert_eq!(config.editor.tab_width, 4);
+        assert!(config.editor.suggestions);
+        assert!(config.editor.ghost_text);
         assert!(config.keys.is_empty());
     }
 

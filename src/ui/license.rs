@@ -50,7 +50,7 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &LicenseState) {
         frame.render_widget(Paragraph::new(lines).style(base), content_area);
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                " j/k scroll   f summary   Esc close",
+                " Esc close   ↑/↓ scroll   PgUp/PgDn scroll   f summary",
                 Style::default().fg(theme.dim).bg(theme.bg),
             )))
             .alignment(Alignment::Center)

@@ -104,7 +104,7 @@ pub fn render(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, state: 
     );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            " Esc close   j/k scroll",
+            " Esc close   ↑/↓ scroll   PgUp/PgDn scroll",
             Style::default().fg(theme.dim).bg(theme.bg),
         )))
         .style(Style::default().bg(theme.bg)),

@@ -61,13 +61,13 @@ pub fn minimum_tab_width(app: &App) -> u16 {
 pub fn hint_groups(app: &App) -> Vec<&'static str> {
     match app.inspector.tab {
         InspectorTab::Problems | InspectorTab::Outline => {
-            vec!["j/k select", "Enter jump", "Esc editor"]
+            vec!["↑/↓ select", "Enter jump", "Esc editor"]
         }
-        InspectorTab::Log => vec!["j/k scroll", "Esc editor"],
+        InspectorTab::Log => vec!["↑/↓ scroll", "Esc editor"],
         InspectorTab::Preview => vec![
             "+/- zoom",
-            "n/p page",
-            "arrows pan",
+            "PgUp/PgDn page",
+            "←↑↓→ pan",
             "Shift+←/→ split",
             "i invert",
             "Esc",
@@ -556,8 +556,8 @@ mod tests {
     fn hint_groups_wrap_without_splitting_a_group() {
         let groups = [
             "+/- zoom",
-            "n/p page",
-            "arrows pan",
+            "PgUp/PgDn page",
+            "←↑↓→ pan",
             "Shift+←/→ split",
             "i invert",
             "Esc",

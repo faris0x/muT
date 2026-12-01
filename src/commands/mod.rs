@@ -115,14 +115,11 @@ pub static REGISTRY: &[CommandSpec] = &[
         id: HELP,
         title: "Keybindings",
         category: Category::Help,
-        keys: &[
-            Chord::new(KeyCode::F(1), KeyModifiers::NONE),
-            Chord::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
-        ],
+        keys: &[Chord::new(KeyCode::F(1), KeyModifiers::NONE)],
     },
     CommandSpec {
         id: LICENSE,
-        title: "Extra: License",
+        title: "License",
         category: Category::App,
         keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::ALT)],
     },
@@ -169,59 +166,41 @@ pub static REGISTRY: &[CommandSpec] = &[
         id: INSPECTOR_PROBLEMS,
         title: "Inspector: problems",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('1'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(2), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('1'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: INSPECTOR_LOG,
         title: "Inspector: log",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('2'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(3), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('2'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: INSPECTOR_PREVIEW,
         title: "Inspector: preview",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('3'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(4), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('3'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: INSPECTOR_FILES,
         title: "Inspector: files",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('4'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(5), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('4'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: INSPECTOR_OUTLINE,
         title: "Inspector: outline",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('5'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(6), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('5'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: INSPECTOR_GIT,
         title: "Inspector: git",
         category: Category::View,
-        keys: &[
-            Chord::new(KeyCode::Char('6'), KeyModifiers::ALT),
-            Chord::new(KeyCode::F(7), KeyModifiers::NONE),
-        ],
+        keys: &[Chord::new(KeyCode::Char('6'), KeyModifiers::ALT)],
     },
     CommandSpec {
         id: REDRAW,
-        title: "Redraw",
+        title: "Redraw screen",
         category: Category::View,
         keys: &[Chord::new(KeyCode::Char('l'), KeyModifiers::CONTROL)],
     },
@@ -287,7 +266,7 @@ pub static REGISTRY: &[CommandSpec] = &[
     },
     CommandSpec {
         id: TAB,
-        title: "Indent",
+        title: "Indent or accept completion",
         category: Category::Edit,
         keys: &[Chord::new(KeyCode::Tab, KeyModifiers::NONE)],
     },

@@ -3,7 +3,7 @@
 
 //! A scrollable text card for diffs, logs and blame output.
 
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -25,7 +25,9 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &TextView) {
         &theme,
     );
 
-    let visible = usize::from(inner.height);
+    let [content_area, footer_area] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    let visible = usize::from(content_area.height);
     let max = state.lines.len().saturating_sub(visible);
     let scroll = state.scroll.min(max);
     let width = usize::from(inner.width);
@@ -58,6 +60,14 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect, state: &TextView) {
 
     frame.render_widget(
         Paragraph::new(lines).style(Style::default().bg(theme.bg)),
-        inner,
+        content_area,
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            " Esc close   ↑/↓ scroll   PgUp/PgDn scroll   Home/End",
+            Style::default().fg(theme.dim).bg(theme.bg),
+        )))
+        .style(Style::default().bg(theme.bg)),
+        footer_area,
     );
 }

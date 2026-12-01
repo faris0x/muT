@@ -1451,7 +1451,8 @@ impl App {
     }
 
     fn completion_allowed(&self) -> bool {
-        self.focus == Focus::Editor
+        self.config.editor.suggestions
+            && self.focus == Focus::Editor
             && self.overlay.is_none()
             && self.prompt.is_none()
             && self.setup.is_none()
@@ -1460,6 +1461,9 @@ impl App {
 
     /// The dim suffix shown after the cursor.
     pub fn ghost_text(&self) -> Option<String> {
+        if !self.config.editor.ghost_text {
+            return None;
+        }
         let state = self.completion.as_ref()?;
         let item = state.items.get(state.selected)?;
         let typed = match &state.context {
@@ -2397,8 +2401,8 @@ impl App {
                 KeyCode::Char('+' | '=') => self.preview_zoom(1.25),
                 KeyCode::Char('-') => self.preview_zoom(0.8),
                 KeyCode::Char('0') => self.preview_reset(),
-                KeyCode::Char('n') | KeyCode::PageDown => self.preview_page(true),
-                KeyCode::Char('p') | KeyCode::PageUp => self.preview_page(false),
+                KeyCode::PageDown => self.preview_page(true),
+                KeyCode::PageUp => self.preview_page(false),
                 KeyCode::Char('i') => self.preview_invert(),
                 KeyCode::Left if key.modifiers == KeyModifiers::NONE => {
                     self.preview_pan(-0.08, 0.0);
@@ -2417,8 +2421,8 @@ impl App {
             return true;
         }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.inspector_step(true),
-            KeyCode::Down | KeyCode::Char('j') => self.inspector_step(false),
+            KeyCode::Up => self.inspector_step(true),
+            KeyCode::Down => self.inspector_step(false),
             KeyCode::PageUp => self.inspector_page(true),
             KeyCode::PageDown => self.inspector_page(false),
             KeyCode::Enter => self.inspector_enter(),
@@ -2984,14 +2988,16 @@ impl App {
             },
             Overlay::Help(state) => match key.code {
                 KeyCode::Esc => close = true,
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Up => {
                     state.scroll = state.scroll.saturating_sub(1);
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Down => {
                     state.scroll = (state.scroll + 1).min(help_max);
                 }
                 KeyCode::PageUp => state.scroll = state.scroll.saturating_sub(12),
                 KeyCode::PageDown => state.scroll = (state.scroll + 12).min(help_max),
+                KeyCode::Home => state.scroll = 0,
+                KeyCode::End => state.scroll = help_max,
                 _ => {}
             },
             Overlay::Commit(state) => match key.code {
@@ -3023,10 +3029,10 @@ impl App {
                 let max = state.lines.len().saturating_sub(visible);
                 match key.code {
                     KeyCode::Esc => close = true,
-                    KeyCode::Up | KeyCode::Char('k') => {
+                    KeyCode::Up => {
                         state.scroll = state.scroll.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
+                    KeyCode::Down => {
                         state.scroll = (state.scroll + 1).min(max);
                     }
                     KeyCode::PageUp => state.scroll = state.scroll.saturating_sub(12),
@@ -3048,10 +3054,10 @@ impl App {
                         state.full = !state.full;
                         state.scroll = 0;
                     }
-                    KeyCode::Up | KeyCode::Char('k') if state.full => {
+                    KeyCode::Up if state.full => {
                         state.scroll = state.scroll.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') if state.full => {
+                    KeyCode::Down if state.full => {
                         state.scroll = (state.scroll + 1).min(max);
                     }
                     KeyCode::PageUp if state.full => {
@@ -3060,6 +3066,8 @@ impl App {
                     KeyCode::PageDown if state.full => {
                         state.scroll = (state.scroll + 12).min(max);
                     }
+                    KeyCode::Home if state.full => state.scroll = 0,
+                    KeyCode::End if state.full => state.scroll = max,
                     _ => {}
                 }
             }
@@ -3168,49 +3176,56 @@ impl App {
         match state.tab {
             1 => {
                 match key.code {
-                    KeyCode::Left | KeyCode::Char('h') => {
+                    KeyCode::Left => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Right | KeyCode::Char('l') => {
-                        state.field = (state.field + 1).min(1);
+                    KeyCode::Right => {
+                        state.field = (state.field + 1).min(3);
                     }
-                    KeyCode::Up | KeyCode::Char('k') | KeyCode::Enter => match state.field {
+                    KeyCode::Up | KeyCode::Enter => match state.field {
                         0 => {
                             self.config.editor.tab_width =
                                 (self.config.editor.tab_width + 1).min(16);
                             self.rebuild_wrap();
                             self.ensure_visible();
                         }
-                        _ => {
+                        1 => {
                             self.config.editor.scrolloff =
                                 (self.config.editor.scrolloff + 1).min(20);
                         }
+                        2 => self.config.editor.suggestions = !self.config.editor.suggestions,
+                        _ => self.config.editor.ghost_text = !self.config.editor.ghost_text,
                     },
-                    KeyCode::Down | KeyCode::Char('j') => match state.field {
+                    KeyCode::Down => match state.field {
                         0 => {
                             self.config.editor.tab_width =
                                 self.config.editor.tab_width.saturating_sub(1).max(1);
                             self.rebuild_wrap();
                             self.ensure_visible();
                         }
-                        _ => {
+                        1 => {
                             self.config.editor.scrolloff =
                                 self.config.editor.scrolloff.saturating_sub(1);
                         }
+                        2 => self.config.editor.suggestions = !self.config.editor.suggestions,
+                        _ => self.config.editor.ghost_text = !self.config.editor.ghost_text,
                     },
                     _ => {}
+                }
+                if !self.config.editor.suggestions {
+                    self.completion = None;
                 }
                 self.persist_settings();
             }
             2 => {
                 match key.code {
-                    KeyCode::Left | KeyCode::Char('h') => {
+                    KeyCode::Left => {
                         state.field = state.field.saturating_sub(1);
                     }
-                    KeyCode::Right | KeyCode::Char('l') => {
+                    KeyCode::Right => {
                         state.field = (state.field + 1).min(1);
                     }
-                    KeyCode::Up | KeyCode::Char('k') => match state.field {
+                    KeyCode::Up => match state.field {
                         0 => {
                             self.config.build.auto = !self.config.build.auto;
                             if !self.config.build.auto {
@@ -3222,7 +3237,7 @@ impl App {
                                 (self.config.build.delay_ms + 50).min(5000);
                         }
                     },
-                    KeyCode::Down | KeyCode::Char('j') => match state.field {
+                    KeyCode::Down => match state.field {
                         0 => {
                             self.config.build.auto = !self.config.build.auto;
                             if !self.config.build.auto {
@@ -3239,20 +3254,16 @@ impl App {
                 self.persist_settings();
             }
             3 => match key.code {
-                KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => {
-                    self.cycle_theme(false);
-                }
-                KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') | KeyCode::Enter => {
-                    self.cycle_theme(true);
-                }
+                KeyCode::Up | KeyCode::Left => self.cycle_theme(false),
+                KeyCode::Down | KeyCode::Right | KeyCode::Enter => self.cycle_theme(true),
                 _ => {}
             },
             4 => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Up => {
                     state.selected = state.selected.saturating_sub(1);
                     state.scroll = state.scroll.saturating_sub(1);
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Down => {
                     state.selected = (state.selected + 1).min(REGISTRY.len().saturating_sub(1));
                     state.scroll = state.scroll.saturating_add(1);
                 }
@@ -5085,7 +5096,7 @@ mod tests {
             Some(Overlay::Help(state)) => assert_eq!(state.scroll, 1),
             _ => panic!("help expected"),
         }
-        app.handle_key(ctrl('h'));
+        app.handle_key(key(KeyCode::Esc));
         assert!(app.overlay().is_none());
     }
 
@@ -5522,13 +5533,6 @@ mod tests {
         assert_eq!(app.inspector.tab, InspectorTab::Problems);
         app.handle_key(alt('3'));
         assert_eq!(app.inspector.tab, InspectorTab::Preview);
-
-        app.handle_key(key(KeyCode::F(2)));
-        assert_eq!(app.inspector.tab, InspectorTab::Problems);
-        app.handle_key(key(KeyCode::F(3)));
-        assert_eq!(app.inspector.tab, InspectorTab::Log);
-        app.handle_key(key(KeyCode::F(4)));
-        assert_eq!(app.inspector.tab, InspectorTab::Preview);
     }
 
     #[test]
@@ -5889,5 +5893,52 @@ mod tests {
         typed(&mut app, "text % ");
         typed(&mut app, "{");
         assert_eq!(app.buffer.text(), "text % {");
+    }
+    #[test]
+    fn suggestions_can_be_turned_off_from_settings() {
+        let mut app = app();
+        app.overlay = Some(Overlay::Settings(SettingsState {
+            tab: 1,
+            field: 2,
+            ..SettingsState::default()
+        }));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!app.config.editor.suggestions);
+        app.handle_key(key(KeyCode::Esc));
+        typed(&mut app, "\\sec");
+        assert!(app.completion.is_none());
+        assert!(app.ghost_text().is_none());
+    }
+
+    #[test]
+    fn ghost_text_can_be_turned_off_on_its_own() {
+        let mut app = app();
+        app.overlay = Some(Overlay::Settings(SettingsState {
+            tab: 1,
+            field: 3,
+            ..SettingsState::default()
+        }));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(!app.config.editor.ghost_text);
+        app.handle_key(key(KeyCode::Esc));
+        typed(&mut app, "\\sec");
+        assert!(app.completion.is_some());
+        assert!(app.ghost_text().is_none());
+    }
+    #[test]
+    fn settings_navigate_with_arrows_only() {
+        let mut app = app();
+        app.overlay = Some(Overlay::Settings(SettingsState {
+            tab: 1,
+            ..SettingsState::default()
+        }));
+        let field = |app: &App| match app.overlay() {
+            Some(Overlay::Settings(state)) => state.field,
+            _ => panic!("settings expected"),
+        };
+        app.handle_key(key(KeyCode::Char('l')));
+        assert_eq!(field(&app), 0);
+        app.handle_key(key(KeyCode::Right));
+        assert_eq!(field(&app), 1);
     }
 }
