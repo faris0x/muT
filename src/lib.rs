@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Faris Alfarhan
 // SPDX-License-Identifier: AGPL-3.0-only
 
+#![allow(unknown_lints, clippy::assert_is_empty)]
+
 pub mod app;
 pub mod cli;
 pub mod commands;
