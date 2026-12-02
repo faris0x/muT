@@ -110,9 +110,12 @@ for distro in $distros; do
   yap build --sbom --skip-sync --no-makedeps ${YAP_FLAGS:-} "$distro" "$root/packaging"
 done
 
-# YAP's rootless backend writes relative to the parent of the project.
-if [ -d "$root/../dist" ]; then
-  find "$root/../dist" -maxdepth 1 -type f -name 'mut-*' -exec cp -f {} "$root/dist/" \;
-fi
+# YAP writes relative to its packaging workdir, or to the parent when the
+# rootless backend is used. Collect the artifacts into the repository.
+for source in "$root/packaging/dist" "$root/../dist"; do
+  if [ -d "$source" ]; then
+    find "$source" -maxdepth 1 -type f -name 'mut-*' -exec cp -f {} "$root/dist/" \;
+  fi
+done
 
 echo "package: artifacts in $root/dist"
