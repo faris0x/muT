@@ -114,7 +114,7 @@ done
 # rootless backend is used. Collect the artifacts into the repository.
 for source in "$root/packaging/dist" "$root/../dist"; do
   if [ -d "$source" ]; then
-    find "$source" -maxdepth 1 -type f -name 'mut-*' -exec cp -f {} "$root/dist/" \;
+    find "$source" -maxdepth 1 -type f -name 'mut[-_]*' -exec cp -f {} "$root/dist/" \;
   fi
 done
 
